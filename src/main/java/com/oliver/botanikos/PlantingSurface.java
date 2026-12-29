@@ -1,42 +1,42 @@
 package com.oliver.botanikos;
 
-import net.minecraft.block.Block;
-import net.minecraft.block.BlockState;
-import net.minecraft.block.Blocks;
-import net.minecraft.block.enums.SlabType;
-import net.minecraft.item.BlockItem;
-import net.minecraft.item.ItemPlacementContext;
-import net.minecraft.state.property.Properties;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.ChunkSectionPos;
-import net.minecraft.util.math.Direction;
-import net.minecraft.world.BlockView;
-import net.minecraft.world.World;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.properties.SlabType;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.context.BlockPlaceContext;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.Level;
 
 final class PlantingSurface {
     private PlantingSurface() {
     }
 
     // Picking a plant along a chunk boundary must never load the next chunk.
-    static BlockState outlineNeighbor(BlockView world, BlockPos pos) {
-        if (world instanceof World level) {
-            var chunk = level.getChunkManager().getWorldChunk(ChunkSectionPos.getSectionCoord(pos.getX()),
-                ChunkSectionPos.getSectionCoord(pos.getZ()));
-            return chunk == null ? Blocks.AIR.getDefaultState() : chunk.getBlockState(pos);
+    static BlockState outlineNeighbor(BlockGetter world, BlockPos pos) {
+        if (world instanceof Level level) {
+            var chunk = level.getChunkSource().getChunkNow(SectionPos.blockToSectionCoord(pos.getX()),
+                SectionPos.blockToSectionCoord(pos.getZ()));
+            return chunk == null ? Blocks.AIR.defaultBlockState() : chunk.getBlockState(pos);
         }
         return world.getBlockState(pos);
     }
 
-    static int layersUnder(BlockView view, BlockPos pos) {
-        BlockPos support = pos.down();
+    static int layersUnder(BlockGetter view, BlockPos pos) {
+        BlockPos support = pos.below();
         return layersAt(view, support, view.getBlockState(support));
     }
 
-    static int layersAt(BlockView view, BlockPos pos, BlockState support) {
+    static int layersAt(BlockGetter view, BlockPos pos, BlockState support) {
         if (LawnSlope.isFullWidthLayer(view, pos, support)) {
-            return support.get(Properties.LAYERS);
+            return support.getValue(BlockStateProperties.LAYERS);
         }
-        return support.contains(Properties.SLAB_TYPE) && support.get(Properties.SLAB_TYPE) == SlabType.BOTTOM ? 4 : 8;
+        return support.hasProperty(BlockStateProperties.SLAB_TYPE) && support.getValue(BlockStateProperties.SLAB_TYPE) == SlabType.BOTTOM ? 4 : 8;
     }
 
     static float verticalOffset(int layers) {
@@ -44,22 +44,22 @@ final class PlantingSurface {
     }
 
     static class PlantedItem extends BlockItem {
-        PlantedItem(Block block, Settings settings) {
-            super(block, settings);
+        PlantedItem(Block block, Properties properties) {
+            super(block, properties);
         }
 
         @Override
-        public ItemPlacementContext getPlacementContext(ItemPlacementContext context) {
-            BlockView view = context.getWorld();
-            BlockPos pos = context.getBlockPos();
+        public BlockPlaceContext updatePlacementContext(BlockPlaceContext context) {
+            BlockGetter view = context.getLevel();
+            BlockPos pos = context.getClickedPos();
             if (!LawnSlope.isFullWidthLayer(view, pos, view.getBlockState(pos))) {
                 return context;
             }
             // Thin vanilla snow is replaceable. Preserve it just like a Conquest or Botanikos layer.
-            Direction direction = context.canReplaceExisting() ? context.getSide() : Direction.UP;
-            BlockPos destination = pos.offset(direction);
-            ItemPlacementContext moved = ItemPlacementContext.offset(context, destination, direction);
-            return moved.canReplaceExisting()
+            Direction direction = context.replacingClickedOnBlock() ? context.getClickedFace() : Direction.UP;
+            BlockPos destination = pos.relative(direction);
+            BlockPlaceContext moved = BlockPlaceContext.at(context, destination, direction);
+            return moved.replacingClickedOnBlock()
                 && !LawnSlope.isFullWidthLayer(view, destination, view.getBlockState(destination)) ? moved : null;
         }
     }

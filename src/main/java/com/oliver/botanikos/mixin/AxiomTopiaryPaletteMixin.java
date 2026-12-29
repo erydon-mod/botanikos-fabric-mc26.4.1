@@ -3,7 +3,7 @@ package com.oliver.botanikos.mixin;
 import com.oliver.botanikos.Botanikos;
 import java.util.ArrayList;
 import java.util.Set;
-import net.minecraft.block.Block;
+import net.minecraft.world.level.block.Block;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.At;

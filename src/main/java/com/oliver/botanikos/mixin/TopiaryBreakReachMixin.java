@@ -2,21 +2,24 @@ package com.oliver.botanikos.mixin;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.oliver.botanikos.TopiaryInteraction;
-import net.minecraft.server.network.ServerPlayerEntity;
-import net.minecraft.server.network.ServerPlayerInteractionManager;
-import net.minecraft.util.math.Vec3d;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.ServerPlayerGameMode;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.core.BlockPos;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 
-@Mixin(ServerPlayerInteractionManager.class)
+@Mixin(ServerPlayerGameMode.class)
 abstract class TopiaryBreakReachMixin {
-    @Shadow @Final protected ServerPlayerEntity player;
+    @Shadow @Final protected ServerPlayer player;
 
-    @ModifyExpressionValue(method = "processBlockBreakingAction", at = @At(value = "INVOKE",
-        target = "Lnet/minecraft/util/math/Vec3d;ofCenter(Lnet/minecraft/util/math/Vec3i;)Lnet/minecraft/util/math/Vec3d;"))
-    private Vec3d botanikos$crownReach(Vec3d center) {
-        return TopiaryInteraction.reachPoint(player, center, null);
+    @ModifyExpressionValue(method = "handleBlockBreakAction", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/server/level/ServerPlayer;isWithinBlockInteractionRange(Lnet/minecraft/core/BlockPos;D)Z"))
+    private boolean botanikos$canReach(boolean vanilla, BlockPos pos) {
+        if (vanilla) return true;
+        Vec3 center = Vec3.atCenterOf(pos);
+        return TopiaryInteraction.reachPoint(player, center, null) != center;
     }
 }

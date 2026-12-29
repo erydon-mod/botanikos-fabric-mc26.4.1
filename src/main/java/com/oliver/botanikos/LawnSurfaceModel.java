@@ -1,61 +1,63 @@
 package com.oliver.botanikos;
 
-import java.util.function.Supplier;
-import java.util.function.UnaryOperator;
-import net.fabricmc.fabric.api.renderer.v1.Renderer;
-import net.fabricmc.fabric.api.renderer.v1.RendererAccess;
-import net.fabricmc.fabric.api.renderer.v1.material.RenderMaterial;
-import net.fabricmc.fabric.api.renderer.v1.mesh.Mesh;
-import net.fabricmc.fabric.api.renderer.v1.mesh.QuadEmitter;
-import net.fabricmc.fabric.api.renderer.v1.model.ForwardingBakedModel;
-import net.fabricmc.fabric.api.renderer.v1.model.ModelHelper;
-import net.fabricmc.fabric.api.renderer.v1.render.RenderContext;
-import net.fabricmc.fabric.api.util.TriState;
-import net.minecraft.block.Block;
-import net.minecraft.block.BlockState;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.render.WorldRenderer;
-import net.minecraft.client.render.model.BakedModel;
-import net.minecraft.client.render.model.BakedQuad;
-import net.minecraft.client.texture.Sprite;
-import net.minecraft.state.property.Properties;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.Direction;
-import net.minecraft.util.math.MathHelper;
-import net.minecraft.util.math.random.Random;
-import net.minecraft.world.BlockRenderView;
+import net.fabricmc.fabric.api.client.renderer.v1.mesh.Mesh;
+import net.fabricmc.fabric.api.client.renderer.v1.mesh.QuadEmitter;
+import net.fabricmc.fabric.api.client.renderer.v1.mesh.QuadTransform;
+import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
+import net.minecraft.client.resources.model.geometry.BakedQuad;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.util.Mth;
+import net.minecraft.util.RandomSource;
+import net.minecraft.client.renderer.block.BlockAndTintGetter;
 
-final class LawnSurfaceModel extends ForwardingBakedModel {
+final class LawnSurfaceModel extends GardenModel {
     static final int TILE_COUNT = 6;
     private static final int UP_FACE = 1 << 4;
     private static final int DOWN_FACE = 1 << 5;
 
-    private final RenderContext.QuadTransform[] tileTransforms = new RenderContext.QuadTransform[TILE_COUNT * TILE_COUNT];
+    private final QuadTransform[] tileTransforms = new QuadTransform[TILE_COUNT * TILE_COUNT];
     private final LawnSlopeSurface.TopUv[] tileUvs = new LawnSlopeSurface.TopUv[TILE_COUNT * TILE_COUNT];
     private final Mesh[] frondMeshes;
-    private final UnaryOperator<RenderMaterial> frondMaterial;
     private final int[] frondTiles = new int[TILE_COUNT * TILE_COUNT];
-    private final RenderMaterial slopeMaterial;
     private final float surfaceY;
     private final float dropScale;
     private final int layers;
+    // The authored lawn variants have no random weights. Flatten their parts once per reload.
+    private final java.util.List<java.util.List<BakedQuad>> faces;
 
-    LawnSurfaceModel(BakedModel model, Direction facing, Sprite sprite, UnaryOperator<RenderMaterial> frondMaterial,
+    private java.util.List<BakedQuad> quads(Direction side) {
+        return faces.get(side == null ? 6 : side.ordinal());
+    }
+
+    LawnSurfaceModel(BlockStateModel model, Direction facing, TextureAtlasSprite sprite,
                      Mesh[] frondMeshes, float surfaceY) {
         wrapped = model;
         this.frondMeshes = frondMeshes;
-        this.frondMaterial = frondMaterial;
         this.surfaceY = surfaceY;
         dropScale = LawnSlopeSurface.dropScale(surfaceY);
         layers = Math.round(surfaceY / LawnSlope.STEP_HEIGHT);
-        Renderer renderer = RendererAccess.INSTANCE.getRenderer();
-        slopeMaterial = renderer == null ? null : renderer.materialFinder()
-            .ambientOcclusion(model.useAmbientOcclusion() ? TriState.DEFAULT : TriState.FALSE).find();
+        var parts = new java.util.ArrayList<net.minecraft.client.renderer.block.dispatch.BlockStateModelPart>();
+        model.collectParts(RandomSource.create(0), parts);
+        faces = new java.util.ArrayList<>(7);
+        Direction[] directions = Direction.values();
+        for (int i = 0; i <= 6; i++) {
+            Direction side = i == 6 ? null : directions[i];
+            var quads = new java.util.ArrayList<BakedQuad>();
+            for (var part : parts) quads.addAll(part.getQuads(side));
+            faces.add(java.util.List.copyOf(quads));
+        }
         boolean swapAxes = facing == Direction.EAST || facing == Direction.WEST;
         boolean reverseU = facing == Direction.SOUTH || facing == Direction.WEST;
         boolean reverseV = facing == Direction.SOUTH || facing == Direction.EAST;
-        float[] uEdges = tileEdges(sprite.getMinU(), sprite.getMaxU());
-        float[] vEdges = tileEdges(sprite.getMinV(), sprite.getMaxV());
+        float[] uEdges = tileEdges(sprite.getU0(), sprite.getU1());
+        float[] vEdges = tileEdges(sprite.getV0(), sprite.getV1());
 
         // Select tiles and corners in the same coordinate system as the rotated artwork.
         for (int z = 0; z < TILE_COUNT; z++) {
@@ -77,12 +79,12 @@ final class LawnSurfaceModel extends ForwardingBakedModel {
                 frondTiles[worldTile] = tileV * TILE_COUNT + tileU;
                 tileUvs[worldTile] = new LawnSlopeSurface.TopUv(swapAxes, uNear, uFar, vNear, vFar);
                 tileTransforms[worldTile] = quad -> {
-                    if (quad.colorIndex() == 2) {
+                    if (quad.tintIndex() == 2) {
                         if (frondMeshes != null) {
                             return false;
                         }
-                        quad.material(frondMaterial.apply(quad.material()));
-                    } else if (quad.colorIndex() == 1 && quad.lightFace() == Direction.UP) {
+                        quad.chunkLayer(ChunkSectionLayer.CUTOUT);
+                    } else if (quad.tintIndex() == 1 && quad.lightFace() == Direction.UP) {
                         for (int vertex = 0; vertex < 4; vertex++) {
                             boolean east = quad.x(vertex) > 0.5f;
                             boolean south = quad.z(vertex) > 0.5f;
@@ -98,28 +100,23 @@ final class LawnSurfaceModel extends ForwardingBakedModel {
     }
 
     @Override
-    public boolean isVanillaAdapter() {
-        return false;
-    }
-
-    @Override
-    public void emitBlockQuads(BlockRenderView world, BlockState state, BlockPos pos,
-                               Supplier<Random> randomSupplier, RenderContext context) {
+    public void emitQuads(QuadEmitter emitter, BlockAndTintGetter world, BlockPos pos, BlockState state,
+                          RandomSource random, java.util.function.Predicate<Direction> culled) {
         int x = Math.floorMod(pos.getX(), TILE_COUNT);
         int z = Math.floorMod(pos.getZ(), TILE_COUNT);
         int worldTile = z * TILE_COUNT + x;
         boolean fullHeight = surfaceY == 1.0f;
-        BlockPos abovePos = fullHeight ? pos.up() : null;
+        BlockPos abovePos = fullHeight ? pos.above() : null;
         BlockState above = abovePos == null ? null : world.getBlockState(abovePos);
-        LawnSlope.Survey survey = slopeMaterial == null ? LawnSlope.Survey.FLAT : LawnSlope.survey(world, pos, layers, above);
+        LawnSlope.Survey survey = LawnSlope.survey(world, pos, layers, above);
         int mask = survey.mask();
-        BlockState below = context.isFaceCulled(Direction.DOWN) ? null : world.getBlockState(pos.down());
+        BlockState below = culled.test(Direction.DOWN) ? null : world.getBlockState(pos.below());
         int hiddenFaces = verticalCullFaces(below, above, fullHeight) | survey.hiddenWalls();
         boolean restoreRoof = false;
         boolean buriedFronds = (hiddenFaces & UP_FACE) != 0;
         if (above != null && mask == 0 && !buriedFronds) {
-            boolean culledRoof = context.isFaceCulled(Direction.UP);
-            if (culledRoof || above.contains(Properties.LAYERS)) {
+            boolean culledRoof = culled.test(Direction.UP);
+            if (culledRoof || above.hasProperty(BlockStateProperties.LAYERS)) {
                 // The conservative culling plateau is narrower than the visible flat roof.
                 boolean fullCover = culledRoof ? LawnSlope.hasFullLowerFace(world, abovePos, above)
                     : LawnSlope.isFullWidthLayer(world, abovePos, above);
@@ -131,20 +128,18 @@ final class LawnSurfaceModel extends ForwardingBakedModel {
         // minimum light from above the turf as flat full lawn, even if the soil cell is dark.
         boolean sampleRoofLight = restoreRoof
             || ((!fullHeight || mask != 0) && state.getFluidState().isEmpty());
-        int roofLight = sampleRoofLight ? WorldRenderer.getLightmapCoordinates(world, pos.up()) : 0;
-        RenderContext.QuadTransform tileTransform = tileTransforms[worldTile];
+        int roofLight = sampleRoofLight ? net.minecraft.util.LightCoordsUtil.getLightCoords(world, pos.above()) : 0;
+        QuadTransform tileTransform = tileTransforms[worldTile];
         boolean hideBakedFronds = buriedFronds && frondMeshes == null;
         boolean lightBakedFronds = sampleRoofLight && frondMeshes == null;
-        boolean vanillaBody = slopeMaterial != null && wrapped.isVanillaAdapter() && !context.hasTransform();
-        // A plain baked model skips shared faces before lookup; wrapped models still run their own FRAPI transforms.
-        int transformFaces = vanillaBody ? 0 : hiddenFaces;
+        int transformFaces = hiddenFaces;
         boolean flatBody = mask == 0 && transformFaces == 0 && !hideBakedFronds && !lightBakedFronds;
-        RenderContext.QuadTransform bodyTransform = flatBody ? tileTransform : quad -> {
+        QuadTransform bodyTransform = flatBody ? tileTransform : quad -> {
             Direction side = quad.cullFace();
             if (side != null && (transformFaces & faceBit(side)) != 0) {
                 return false;
             }
-            if (quad.colorIndex() == 2) {
+            if (quad.tintIndex() == 2) {
                 if (hideBakedFronds) {
                     return false;
                 }
@@ -162,40 +157,36 @@ final class LawnSurfaceModel extends ForwardingBakedModel {
                     }
                 }
             } else {
-                if ((mask != 0 && quad.colorIndex() == 1 && quad.lightFace() == Direction.UP)
+                if ((mask != 0 && quad.tintIndex() == 1 && quad.lightFace() == Direction.UP)
                     || (side != null && side.getAxis().isHorizontal() && LawnSlopeSurface.variesFromFlat(mask, side))) {
                     return false;
                 }
             }
             return tileTransform.transform(quad);
         };
-        if (vanillaBody) {
-            emitVanillaBody(state, randomSupplier, context, hiddenFaces, mask, bodyTransform);
-        } else {
-            context.pushTransform(bodyTransform);
-            try {
-                super.emitBlockQuads(world, state, pos, randomSupplier, context);
-            } finally {
-                context.popTransform();
-            }
+        emitter.pushTransform(bodyTransform);
+        try {
+            super.emitQuads(emitter, world, pos, state, random, culled);
+        } finally {
+            emitter.popTransform();
         }
         if (mask != 0) {
-            emitGrade(world, state, pos, randomSupplier, context, survey, tileUvs[worldTile]);
-        } else if (slopeMaterial != null) {
+            emitGrade(world, state, pos, emitter, culled, survey, tileUvs[worldTile]);
+        } else {
             if (restoreRoof) {
-                emitRoof(state, randomSupplier, context, 0, tileUvs[worldTile], roofLight);
+                emitRoof(state, emitter, culled, 0, tileUvs[worldTile], roofLight);
             }
-            if (state.isOf(Botanikos.MOWED_LAWN)) {
-                restoreExposedFlatSides(world, state, pos, randomSupplier, context, hiddenFaces);
+            if (state.is(Botanikos.MOWED_LAWN)) {
+                restoreExposedFlatSides(world, state, pos, emitter, culled, hiddenFaces);
             }
         }
         if (frondMeshes != null && !buriedFronds) {
             Mesh mesh = frondMeshes[frondTiles[worldTile]];
             if (fullHeight && mask == 0 && !restoreRoof) {
-                mesh.outputTo(context.getEmitter());
+                mesh.outputTo(emitter);
                 return;
             }
-            context.pushTransform(quad -> {
+            emitter.pushTransform(quad -> {
                 float shift = surfaceY - 1.0f;
                 if (mask != 0) {
                     // Both faces share root endpoints. Seat the whole blade at
@@ -213,9 +204,9 @@ final class LawnSurfaceModel extends ForwardingBakedModel {
                 return true;
             });
             try {
-                mesh.outputTo(context.getEmitter());
+                mesh.outputTo(emitter);
             } finally {
-                context.popTransform();
+                emitter.popTransform();
             }
         }
     }
@@ -223,15 +214,15 @@ final class LawnSurfaceModel extends ForwardingBakedModel {
     static int verticalCullFaces(BlockState below, BlockState above, boolean fullHeight) {
         // A Botanikos layer has a continuous underside, and any full lawn below it stays flat through that contact.
         int faces = isFullLawn(below) ? DOWN_FACE : 0;
-        if (fullHeight && above != null && (above.isOf(Botanikos.MOWED_LAWN) || above.isOf(Botanikos.MOWED_LAWN_LAYER))) {
+        if (fullHeight && above != null && (above.is(Botanikos.MOWED_LAWN) || above.is(Botanikos.MOWED_LAWN_LAYER))) {
             faces |= UP_FACE;
         }
         return faces;
     }
 
     private static boolean isFullLawn(BlockState state) {
-        return state != null && (state.isOf(Botanikos.MOWED_LAWN)
-            || (state.isOf(Botanikos.MOWED_LAWN_LAYER) && state.get(MowedLawnLayerBlock.LAYERS) == 8));
+        return state != null && (state.is(Botanikos.MOWED_LAWN)
+            || (state.is(Botanikos.MOWED_LAWN_LAYER) && state.getValue(MowedLawnLayerBlock.LAYERS) == 8));
     }
 
     static int faceBit(Direction side) {
@@ -242,41 +233,15 @@ final class LawnSurfaceModel extends ForwardingBakedModel {
         };
     }
 
-    private void emitVanillaBody(BlockState state, Supplier<Random> randomSupplier, RenderContext context,
-                                 int hiddenFaces, int mask, RenderContext.QuadTransform transform) {
-        QuadEmitter emitter = context.getEmitter();
-        for (int face = 0; face <= ModelHelper.NULL_FACE_ID; face++) {
-            Direction side = ModelHelper.faceFromIndex(face);
-            if (side != null) {
-                boolean replacedRoof = mask != 0 && side == Direction.UP;
-                boolean replacedWall = mask != 0 && side.getAxis().isHorizontal() && LawnSlopeSurface.variesFromFlat(mask, side);
-                if (replacedWall || (hiddenFaces & faceBit(side)) != 0
-                    || (replacedRoof ? frondMeshes != null : context.isFaceCulled(side))) {
-                    continue;
-                }
-            }
-            for (BakedQuad quad : getQuads(state, side, randomSupplier.get())) {
-                if (frondMeshes != null && quad.getColorIndex() == 2) {
-                    continue;
-                }
-                emitter.fromVanilla(quad, slopeMaterial, side);
-                if (transform.transform(emitter)) {
-                    emitter.emit();
-                }
-            }
-        }
-    }
-
-    private void emitRoof(BlockState state, Supplier<Random> randomSupplier, RenderContext context,
+    private void emitRoof(BlockState state, QuadEmitter emitter, java.util.function.Predicate<Direction> culled,
                           int mask, LawnSlopeSurface.TopUv uv, int light) {
-        QuadEmitter emitter = context.getEmitter();
         Direction topCull = surfaceY == 1.0f ? Direction.UP : null;
-        for (BakedQuad quad : getQuads(state, topCull, randomSupplier.get())) {
-            if (quad.hasColor() && quad.getColorIndex() == 1 && quad.getFace() == Direction.UP) {
-                LawnSlopeSurface.emitTop(emitter, quad, slopeMaterial, mask, surfaceY, uv);
-            } else if (mask == 0 && quad.getColorIndex() == 2 && frondMeshes == null) {
-                emitter.fromVanilla(quad, slopeMaterial, null);
-                emitter.material(frondMaterial.apply(emitter.material()));
+        for (BakedQuad quad : quads(topCull)) {
+            if (quad.materialInfo().isTinted() && quad.materialInfo().tintIndex() == 1 && quad.direction() == Direction.UP) {
+                LawnSlopeSurface.emitTop(emitter, quad, mask, surfaceY, uv);
+            } else if (mask == 0 && quad.materialInfo().tintIndex() == 2 && frondMeshes == null) {
+                emitter.fromBakedQuad(quad);
+                emitter.chunkLayer(ChunkSectionLayer.CUTOUT);
                 for (int vertex = 0; vertex < 4; vertex++) {
                     emitter.lightmap(vertex, light);
                 }
@@ -285,12 +250,11 @@ final class LawnSurfaceModel extends ForwardingBakedModel {
         }
     }
 
-    private void emitGrade(BlockRenderView world, BlockState state, BlockPos pos, Supplier<Random> randomSupplier,
-                           RenderContext context, LawnSlope.Survey survey, LawnSlopeSurface.TopUv uv) {
+    private void emitGrade(BlockAndTintGetter world, BlockState state, BlockPos pos, QuadEmitter emitter,
+                           java.util.function.Predicate<Direction> culled, LawnSlope.Survey survey, LawnSlopeSurface.TopUv uv) {
         int mask = survey.mask();
-        emitRoof(state, randomSupplier, context, mask, uv, 0);
-        QuadEmitter emitter = context.getEmitter();
-        BlockPos.Mutable neighborPos = new BlockPos.Mutable();
+        emitRoof(state, emitter, culled, mask, uv, 0);
+        BlockPos.MutableBlockPos neighborPos = new BlockPos.MutableBlockPos();
         for (int i = 0; i < LawnSlopeSurface.SIDES.length; i++) {
             Direction side = LawnSlopeSurface.SIDES[i];
             if (!LawnSlopeSurface.variesFromFlat(mask, side)) {
@@ -301,54 +265,54 @@ final class LawnSurfaceModel extends ForwardingBakedModel {
                 // A stacked column has a flat base. Where the exposed tile dips
                 // at either tip, restore only the missing wedge below the cap.
                 if (layers == 8 && survey.covered(i) && LawnSlopeSurface.variesFromFlat(mask & 255, side)) {
-                    BlockState base = world.getBlockState(neighborPos.set(pos, side));
-                    BakedModel model = MinecraftClient.getInstance().getBlockRenderManager().getModel(base);
-                    for (BakedQuad quad : model.getQuads(base, opposite, randomSupplier.get())) {
-                        if (quad.getFace() == opposite && quad.getColorIndex() != 2) {
-                            LawnSlopeSurface.emitSide(emitter, quad, slopeMaterial, opposite, 1, 0, surfaceY, mask, -1);
+                    BlockState base = world.getBlockState(neighborPos.setWithOffset(pos, side));
+                    BlockStateModel model = Minecraft.getInstance().getModelManager().getBlockStateModelSet().get(base);
+                    if (!(model instanceof LawnSurfaceModel lawn)) continue;
+                    for (BakedQuad quad : lawn.quads(opposite)) {
+                        if (quad.direction() == opposite && quad.materialInfo().tintIndex() != 2) {
+                            LawnSlopeSurface.emitSide(emitter, quad, opposite, 1, 0, surfaceY, mask, -1);
                         }
                     }
                 }
                 continue;
             }
-            neighborPos.set(pos, side);
+            neighborPos.setWithOffset(pos, side);
             BlockState neighbor = world.getBlockState(neighborPos);
             boolean botanikosNeighbor = neighbor.getBlock() instanceof MowedLawnBlock;
-            if (!botanikosNeighbor && !LawnSlopeSurface.variesFromFlat(mask >>> 8, side) && neighbor.isOpaque()
-                && Block.isShapeFullCube(neighbor.getCullingFace(world, neighborPos, opposite))) {
+            if (!botanikosNeighbor && !LawnSlopeSurface.variesFromFlat(mask >>> 8, side) && neighbor.canOcclude()
+                && Block.isShapeFullBlock(neighbor.getFaceOcclusionShape(opposite))) {
                 continue;
             }
             int adjacentLayers = LawnSlope.surfaceLayers(world, neighborPos, neighbor);
             int neighborMask = botanikosNeighbor ? survey.lowerSeam(i, layers, adjacentLayers) : 0;
             // A glass cube supports the turf, but the lawn's wall is visible through it.
-            boolean hidesWall = botanikosNeighbor || neighbor.isOpaque() || neighbor.contains(Properties.LAYERS);
+            boolean hidesWall = botanikosNeighbor || neighbor.canOcclude() || neighbor.hasProperty(BlockStateProperties.LAYERS);
             float neighborY = hidesWall ? adjacentLayers * LawnSlope.STEP_HEIGHT : 0.0f;
-            for (BakedQuad quad : getQuads(state, side, randomSupplier.get())) {
-                if (quad.getFace() == side && quad.getColorIndex() != 2) {
-                    LawnSlopeSurface.emitSide(emitter, quad, slopeMaterial, side, surfaceY, mask, neighborY, neighborMask, 0.0f);
+            for (BakedQuad quad : quads(side)) {
+                if (quad.direction() == side && quad.materialInfo().tintIndex() != 2) {
+                    LawnSlopeSurface.emitSide(emitter, quad, side, surfaceY, mask, neighborY, neighborMask, 0.0f);
                 }
             }
         }
     }
 
-    private void restoreExposedFlatSides(BlockRenderView world, BlockState state, BlockPos pos,
-                                         Supplier<Random> randomSupplier, RenderContext context, int hiddenFaces) {
-        BlockPos.Mutable adjacentPos = new BlockPos.Mutable();
+    private void restoreExposedFlatSides(BlockAndTintGetter world, BlockState state, BlockPos pos,
+                                         QuadEmitter emitter, java.util.function.Predicate<Direction> culled, int hiddenFaces) {
+        BlockPos.MutableBlockPos adjacentPos = new BlockPos.MutableBlockPos();
         for (Direction side : LawnSlopeSurface.SIDES) {
-            if ((hiddenFaces & faceBit(side)) != 0 || !context.isFaceCulled(side)) {
+            if ((hiddenFaces & faceBit(side)) != 0 || !culled.test(side)) {
                 continue;
             }
-            adjacentPos.set(pos, side);
+            adjacentPos.setWithOffset(pos, side);
             BlockState neighbor = world.getBlockState(adjacentPos);
             if (neighbor.getBlock() instanceof MowedLawnBlock
-                || Block.isShapeFullCube(neighbor.getCullingFace(world, adjacentPos, side.getOpposite()))) {
+                || Block.isShapeFullBlock(neighbor.getFaceOcclusionShape(side.getOpposite()))) {
                 continue;
             }
             // A non-lawn neighbour can hide the conservative seven-eighths culling shape but leave the top rim exposed.
-            var emitter = context.getEmitter();
-            for (BakedQuad quad : getQuads(state, side, randomSupplier.get())) {
-                if (quad.getFace() == side && quad.getColorIndex() != 2) {
-                    emitter.fromVanilla(quad, slopeMaterial, null).emit();
+            for (BakedQuad quad : quads(side)) {
+                if (quad.direction() == side && quad.materialInfo().tintIndex() != 2) {
+                    emitter.fromBakedQuad(quad).emit();
                 }
             }
         }
@@ -359,7 +323,7 @@ final class LawnSurfaceModel extends ForwardingBakedModel {
         // Internal tile edges are shared exactly. The atlas edges stay just inside the sprite.
         edges[0] = Math.nextUp(min);
         for (int tile = 1; tile < TILE_COUNT; tile++) {
-            edges[tile] = MathHelper.lerp((float) tile / TILE_COUNT, min, max);
+            edges[tile] = Mth.lerp((float) tile / TILE_COUNT, min, max);
         }
         edges[TILE_COUNT] = Math.nextDown(max);
         return edges;

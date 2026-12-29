@@ -13,10 +13,3 @@ The Gradle 8.7 wrapper scripts and wrapper JAR retain the [Apache License 2.0 an
 ## Optional integrations
 
 Botanikos includes compatibility code for Axiom, Iris and Mod Menu. Players supply these mods and their shader packs separately. The Botanikos JAR contains no Axiom, LuaJ, Iris, Mod Menu or Complementary distribution.
-
-## Indium
-
-Fabric 1.20.1 builds include [Indium 1.0.36](https://modrinth.com/mod/indium/version/nQHYSjxO)
-by comp500 as an unmodified nested client mod. Its Apache License 2.0 and
-upstream notices remain inside the nested JAR. See the
-[Indium source](https://github.com/comp500/Indium).

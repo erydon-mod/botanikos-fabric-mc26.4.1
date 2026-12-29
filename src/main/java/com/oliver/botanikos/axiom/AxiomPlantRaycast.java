@@ -4,11 +4,11 @@ import com.oliver.botanikos.TopiaryRaycast;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
-import net.minecraft.util.hit.BlockHitResult;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.Direction;
-import net.minecraft.util.math.Vec3d;
-import net.minecraft.world.World;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.level.Level;
 import org.joml.Vector3d;
 
 public final class AxiomPlantRaycast {
@@ -32,8 +32,8 @@ public final class AxiomPlantRaycast {
         returnHookActive = true;
     }
 
-    public static Object closest(World world, Vector3d origin, Vector3d direction, Object original) {
-        Vec3d start = new Vec3d(origin.x, origin.y, origin.z);
+    public static Object closest(Level world, Vector3d origin, Vector3d direction, Object original) {
+        Vec3 start = new Vec3(origin.x, origin.y, origin.z);
         double stepsPerBlock = Math.abs(direction.x) + Math.abs(direction.y) + Math.abs(direction.z);
         if (!Double.isFinite(stepsPerBlock) || stepsPerBlock == 0.0 || !finite(start)) {
             return original;
@@ -45,7 +45,7 @@ public final class AxiomPlantRaycast {
                     return original;
                 }
                 prior = new BlockHitResult(
-                    (Vec3d) ACCESS.location.invoke(original), (Direction) ACCESS.direction.invoke(original),
+                    (Vec3) ACCESS.location.invoke(original), (Direction) ACCESS.direction.invoke(original),
                     (BlockPos) ACCESS.blockPos.invoke(original), false);
             } catch (Throwable unavailable) {
                 return original;
@@ -53,19 +53,19 @@ public final class AxiomPlantRaycast {
         }
         // Axiom limits voxel steps, rather than Euclidean reach. Reserve the endpoint cells for boundary ties.
         double reach = (MAX_DDA_STEPS - 3.0) / stepsPerBlock;
-        Vec3d end = start.add(direction.x * reach, direction.y * reach, direction.z * reach);
+        Vec3 end = start.add(direction.x * reach, direction.y * reach, direction.z * reach);
         BlockHitResult closest = TopiaryRaycast.findCloser(world, start, end, prior);
         if (closest == null || closest == prior) {
             return original;
         }
         try {
-            return ACCESS.constructor.invoke(closest.getBlockPos(), closest.getPos(), closest.getSide(), false);
+            return ACCESS.constructor.invoke(closest.getBlockPos(), closest.getLocation(), closest.getDirection(), false);
         } catch (Throwable unavailable) {
             return original;
         }
     }
 
-    private static boolean finite(Vec3d point) {
+    private static boolean finite(Vec3 point) {
         return Double.isFinite(point.x) && Double.isFinite(point.y) && Double.isFinite(point.z);
     }
 
@@ -75,8 +75,8 @@ public final class AxiomPlantRaycast {
                 AxiomPlantRaycast.class.getClassLoader());
             MethodHandles.Lookup lookup = MethodHandles.publicLookup();
             return new ResultAccess(
-                lookup.findConstructor(result, MethodType.methodType(void.class, BlockPos.class, Vec3d.class, Direction.class, boolean.class)),
-                lookup.findVirtual(result, "getLocation", MethodType.methodType(Vec3d.class)),
+                lookup.findConstructor(result, MethodType.methodType(void.class, BlockPos.class, Vec3.class, Direction.class, boolean.class)),
+                lookup.findVirtual(result, "getLocation", MethodType.methodType(Vec3.class)),
                 lookup.findVirtual(result, "blockPos", MethodType.methodType(BlockPos.class)),
                 lookup.findVirtual(result, "direction", MethodType.methodType(Direction.class)),
                 lookup.findVirtual(result, "isSelection", MethodType.methodType(boolean.class)));

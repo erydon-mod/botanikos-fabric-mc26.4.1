@@ -68,35 +68,35 @@ final class WisteriaMesh {
         boolean rooted = rooted(links, solid);
         boolean climbs = ((links | solid) & UP) != 0;
         Vec wall = wallOffset(solid);
-        Vec hub = CENTRE.offset(jitter(.029f), jitter(.045f), jitter(.029f)).plus(wall);
+        Vec hub = CENTRE.move(jitter(.029f), jitter(.045f), jitter(.029f)).plus(wall);
         Vec head = new Vec(.5f, 1, .5f).plus(wallOffset(topWall));
         if (rooted) {
             Vec bend = new Vec(.5f + jitter(.029f), .35f, .5f + jitter(.029f)).plus(wall);
             boolean fork = canopy && (links & DOWN) != 0 && (links & SIDES) != 0;
             if (fork) {
                 // Offset successive forks along the run instead of lining up a row of vertical posts.
-                bend = bend.offset(forkLean(links, EAST_WEST), 0, forkLean(links, NORTH_SOUTH));
+                bend = bend.move(forkLean(links, EAST_WEST), 0, forkLean(links, NORTH_SOUTH));
             }
             Vec foot = new Vec(.5f, 0, .5f).plus(wallOffset(bottomWall));
             // Extend just the roots to meet a low layer. Boughs stay aligned with neighbouring spans.
             float radius = (solid & DOWN) == 0 ? .084f : layers == 8 ? .127f : .092f;
             if (layers < 8) {
-                Vec base = foot.offset(0, (layers - 8) * .125f, 0);
+                Vec base = foot.move(0, (layers - 8) * .125f, 0);
                 stem(base, .127f, foot, radius);
-                tube(base.offset(.09f, 0, -.03f), .037f, foot.offset(.085f, 0, 0), .036f, 1, 4);
+                tube(base.move(.09f, 0, -.03f), .037f, foot.move(.085f, 0, 0), .036f, 1, 4);
             }
             float waist = fork ? .042f : .078f;
             stem(foot, radius, bend, waist);
             stem(bend, waist, hub, .072f);
             // A second woody vine wraps the trunk and splices back into it at a fork.
-            Vec strand = foot.offset(.085f, 0, 0);
-            Vec next = bend.offset(.035f, -.16f, -.092f);
+            Vec strand = foot.move(.085f, 0, 0);
+            Vec next = bend.move(.035f, -.16f, -.092f);
             tube(strand, .036f, next, .039f, 1, 4);
-            strand = bend.offset(-.094f, .063f, -.023f);
+            strand = bend.move(-.094f, .063f, -.023f);
             tube(next, .039f, strand, .033f, 1, 4);
-            next = hub.offset(-.025f, -.08f, .092f);
+            next = hub.move(-.025f, -.08f, .092f);
             tube(strand, .033f, next, .041f, 1, 4);
-            strand = climbs ? head.offset(.085f, 0, 0) : hub.offset(.044f, .022f, 0);
+            strand = climbs ? head.move(.085f, 0, 0) : hub.move(.044f, .022f, 0);
             tube(next, .041f, strand, .036f, 1, 4);
             if (!canopy && (solid & SIDES) != SIDES) {
                 sideShoot(bend, wall);
@@ -120,10 +120,10 @@ final class WisteriaMesh {
         if (climbs) {
             stem(hub, .072f, head, .084f);
             if (!rooted) {
-                tube(hub, .027f, head.offset(.085f, 0, 0), .036f, 1, 4);
+                tube(hub, .027f, head.move(.085f, 0, 0), .036f, 1, 4);
             }
         } else if (rooted || (links & SIDES) == 0) {
-            Vec end = hub.offset(jitter(.05f), .12f, jitter(.05f));
+            Vec end = hub.move(jitter(.05f), .12f, jitter(.05f));
             stem(hub, .072f, end, .021f);
             cap(end, .021f, true);
         }
@@ -147,7 +147,7 @@ final class WisteriaMesh {
                 continue;
             }
             Vec elbow = hub.plus(end.minus(hub).scale(.53f)).plus(side.scale(jitter(.083f)))
-                .offset(0, connected ? jitter(.08f) : .05f, 0);
+                .move(0, connected ? jitter(.08f) : .05f, 0);
             tube(hub, .053f, elbow, .036f, axis, 4);
             if (connected) {
                 tube(elbow, .036f, end, .042f, axis, 4);
@@ -179,7 +179,7 @@ final class WisteriaMesh {
         }
         Vec along = OUT[side], across = OUT[(side + 1) & 3];
         Vec shoot = bend.plus(along.scale(.185f + jitter(.051f))).minus(wall.scale(.31f))
-            .offset(0, .197f + jitter(.139f), 0);
+            .move(0, .197f + jitter(.139f), 0);
         stem(bend, .023f, shoot, .009f);
         cap(shoot, .009f, true);
         float overhang = .592f + jitter(.056f) - shoot.minus(CENTRE).dot(along);
@@ -202,7 +202,7 @@ final class WisteriaMesh {
         float rise = above ? .135f + jitter(.111f) : covered ? .09f : .176f + jitter(.048f);
         for (int i = 0; i < 4; i++) {
             corners[i] = CENTRE.plus(OUT[i].plus(OUT[(i + 3) & 3]).scale(.275f))
-                .offset(0, rise + jitter(.076f), 0);
+                .move(0, rise + jitter(.076f), 0);
         }
         foliage(corners[0], corners[1], corners[2], corners[3]);
         for (int i = 0; i < 4; i++) {
@@ -211,7 +211,7 @@ final class WisteriaMesh {
             Vec out = OUT[i];
             Vec across = OUT[(i + 1) & 3];
             Vec edge = CENTRE.plus(out.scale(joined ? .5f : .422f + jitter(.068f)))
-                .offset(0, joined ? .087f : above ? .267f + jitter(.129f) : jitter(.11f), 0);
+                .move(0, joined ? .087f : above ? .267f + jitter(.129f) : jitter(.11f), 0);
             Vec halfWidth = across.scale(joined ? .443f : .35f + jitter(.075f));
             foliage(corners[i], edge.minus(halfWidth), edge.plus(halfWidth), corners[(i + 1) & 3]);
             if (wall) {
@@ -224,7 +224,7 @@ final class WisteriaMesh {
             for (int j = 0; j < sprays; j++) {
                 float lateral = ((j + .5f + jitter(.34f)) / sprays - .5f) * .92f;
                 Vec start = CENTRE.plus(out.scale(.318f + jitter(.092f))).plus(across.scale(lateral))
-                    .offset(0, above && !joined ? .25f + jitter(.167f) : .105f + jitter(.084f), 0);
+                    .move(0, above && !joined ? .25f + jitter(.167f) : .105f + jitter(.084f), 0);
                 Vec lean = out.scale((joined ? .175f : .259f) + jitter(.116f)).plus(across.scale(jitter(.158f)));
                 float drop = (joined ? .36f : .489f) + jitter(.173f);
                 if (below && !joined) {
@@ -246,7 +246,7 @@ final class WisteriaMesh {
                     float side = diagonal ? .203f + jitter(.046f) : jitter(.283f);
                     float angle = turn + (diagonal ? .785f + jitter(.16f) : jitter(.8f));
                     Vec base = CENTRE.plus(out.scale(.15f + jitter(.121f))).plus(across.scale(side))
-                        .offset(0, .112f + jitter(.047f), 0);
+                        .move(0, .112f + jitter(.047f), 0);
                     float lift = covered && joined ? .11f : j == 0 ? .363f + jitter(.102f) : .142f + jitter(.194f);
                     Vec reach = out.scale(j == 0 ? .217f : .396f + jitter(.133f))
                         .plus(across.scale(diagonal ? .416f + jitter(.061f) : jitter(.22f)));
@@ -281,7 +281,7 @@ final class WisteriaMesh {
                 flower(top, turn + jitter(.74f), length, lean);
                 if (tiers != 0 && !joined) {
                     // A short leafy branch behind each exposed flower head ties it to the wood.
-                    Vec base = top.minus(out.scale(.255f)).offset(0, .09f, 0);
+                    Vec base = top.minus(out.scale(.255f)).move(0, .09f, 0);
                     Vec tip = out.scale(.33f).plus(across.scale(jitter(.215f)));
                     card(SPRAY, base, turn + jitter(.58f), .383f, .312f + jitter(.112f), tip);
                 }
@@ -295,7 +295,7 @@ final class WisteriaMesh {
         for (int j = 0; j < 5; j++) {
             float side = (j - 2) * .192f + jitter(.063f);
             Vec base = CENTRE.plus(out.scale(.316f + jitter(.094f))).plus(across.scale(side))
-                .offset(0, .073f + jitter(.126f), 0);
+                .move(0, .073f + jitter(.126f), 0);
             Vec lean = out.scale(.247f + jitter(.107f)).plus(across.scale(jitter(.23f)));
             card(SPRAY, base, turn + jitter(.81f), .52f + jitter(.091f), -.485f + jitter(.102f), lean);
         }
@@ -319,7 +319,7 @@ final class WisteriaMesh {
 
     private void card(String texture, Vec top, float angle, float width, float length, Vec lean) {
         Vec side = new Vec((float) Math.cos(angle), 0, (float) Math.sin(angle)).scale(.5f * width);
-        Vec bottom = withinReach(top.plus(lean).offset(0, -length, 0), .5f * width);
+        Vec bottom = withinReach(top.plus(lean).move(0, -length, 0), .5f * width);
         top = withinReach(top, .5f * width);
         int slot = random.nextInt(4);
         float u = (slot & 1) * .5f + 1.5f / 128;
@@ -348,13 +348,13 @@ final class WisteriaMesh {
         tube(a, r, b, s, 1, 6);
     }
 
-    private void cap(Vec end, float radius, boolean up) {
+    private void cap(Vec end, float radius, boolean above) {
         Vertex[] rim = ring(end, radius, 1, 6);
         for (int i = 0; i < 6; i++) {
             Vec p = rim[i].position();
             rim[i] = new Vertex(p, p.x(), p.z(), .9f);
         }
-        int step = up ? 5 : 1;
+        int step = above ? 5 : 1;
         faces.add(new Face(rim[0], rim[step], rim[step * 2 % 6], rim[3], BARK, false));
         faces.add(new Face(rim[3], rim[step * 4 % 6], rim[step * 5 % 6], rim[0], BARK, false));
     }
@@ -389,9 +389,9 @@ final class WisteriaMesh {
             double theta = (i % sides) * 2 * Math.PI / sides;
             float a = radius * (float) Math.cos(theta), b = radius * (float) Math.sin(theta);
             Vec point = switch (axis) {
-                case 0 -> p.offset(0, b, a);
-                case 1 -> p.offset(a, 0, b);
-                default -> p.offset(b, a, 0);
+                case 0 -> p.move(0, b, a);
+                case 1 -> p.move(a, 0, b);
+                default -> p.move(b, a, 0);
             };
             float u = (float) i / sides;
             rim[i] = new Vertex(point, u + twist * 4 * u * (1 - u), 1 - height, .94f + twist * .25f);

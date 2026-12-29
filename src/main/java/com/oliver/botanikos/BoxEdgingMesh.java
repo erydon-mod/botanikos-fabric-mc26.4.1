@@ -53,6 +53,8 @@ final class BoxEdgingMesh {
         }
     }
 
+    private static final Layer[] LAYERS = Layer.values();
+
     private enum Layer {
         OUTER(0, 1.0f),
         MIDDLE(0.035f, 0.76f),
@@ -194,7 +196,7 @@ final class BoxEdgingMesh {
         }
         List<Face> cap = new ArrayList<>();
         if (top) closeSteps(cap, owned.key & ~owned.rounded & ~neighbour.key, 1, foliage);
-        for (Layer layer : Layer.values()) {
+        for (Layer layer : LAYERS) {
             float y = top ? 1 - layer.inset : layer.inset;
             emitCap(cap, difference(footprint(owned, layer), footprint(neighbour, layer)), y, top, layer);
         }
@@ -205,7 +207,7 @@ final class BoxEdgingMesh {
     // walls on tall pieces even when the engine culls the top of a stack.
     static List<Face> flatRoof(int key) {
         List<Face> roof = new ArrayList<>();
-        for (Layer layer : Layer.values()) {
+        for (Layer layer : LAYERS) {
             emitCap(roof, footprint(key, layer), 1 - layer.inset, true, layer);
         }
         return roof;
@@ -228,7 +230,7 @@ final class BoxEdgingMesh {
         for (int side = 0; side < portCount; side++) {
             ports.add(new Port(new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>()));
         }
-        for (Layer layer : Layer.values()) {
+        for (Layer layer : LAYERS) {
             List<List<Point>> base = footprint(lower, layer);
             List<List<Point>> crown = changed ? footprint(upper, layer) : base;
             List<Edge> baseEdges = outline(base, key <= 15 && lower.rounded != 0);
@@ -319,11 +321,11 @@ final class BoxEdgingMesh {
         if (layers == 8 && slope == HedgeSlope.FLAT) {
             return List.copyOf(faces);
         }
-        float offset = (layers - 8) * 0.125f;
+        float move = (layers - 8) * 0.125f;
         List<Face> result = new ArrayList<>(faces.size());
         for (Face face : faces) {
-            List<TopiaryMesh.Vertex> vertices = List.of(seat(face.a, offset, slope), seat(face.b, offset, slope),
-                seat(face.c, offset, slope), seat(face.d, offset, slope));
+            List<TopiaryMesh.Vertex> vertices = List.of(seat(face.a, move, slope), seat(face.b, move, slope),
+                seat(face.c, move, slope), seat(face.d, move, slope));
             if (face.sprig || face.projection < 3) {
                 emitPolygon(result, vertices, face.sprig, face.doubleSided, face.projection);
             } else {
@@ -333,9 +335,9 @@ final class BoxEdgingMesh {
         return List.copyOf(result);
     }
 
-    private static TopiaryMesh.Vertex seat(TopiaryMesh.Vertex vertex, float offset, HedgeSlope slope) {
+    private static TopiaryMesh.Vertex seat(TopiaryMesh.Vertex vertex, float move, HedgeSlope slope) {
         TopiaryMesh.Vec p = vertex.position();
-        float y = slope.height(p.x(), p.y(), p.z(), offset);
+        float y = slope.height(p.x(), p.y(), p.z(), move);
         return new TopiaryMesh.Vertex(p.withComponent(1, y), vertex.u(), vertex.v(), vertex.tone());
     }
 
@@ -360,7 +362,7 @@ final class BoxEdgingMesh {
     }
 
     private static void seatWallPage(List<Face> faces, List<TopiaryMesh.Vertex> vertices, Face face, int page) {
-        Layer layer = Layer.values()[face.projection % 3];
+        Layer layer = LAYERS[face.projection % LAYERS.length];
         List<TopiaryMesh.Vertex> projected = new ArrayList<>(vertices.size());
         for (TopiaryMesh.Vertex vertex : vertices) {
             float u = switch (layer) {
@@ -714,14 +716,14 @@ final class BoxEdgingMesh {
         float wallRange = top - bottom - (exposedTop && foliage == Foliage.YEW ? .075f + foliage.radius : .13f);
         Edge wall = walls.get(0);
         int wallIndex = 0;
-        float offset = 0;
+        float move = 0;
         for (int i = 0; i < shoots; i++) {
             float distance = (i + 0.15f + 0.7f * random.nextFloat()) * length / shoots;
-            while (wallIndex < walls.size() - 1 && distance > offset + wall.length()) {
-                offset += wall.length();
+            while (wallIndex < walls.size() - 1 && distance > move + wall.length()) {
+                move += wall.length();
                 wall = walls.get(++wallIndex);
             }
-            Point root = wall.a.mix(wall.b, (distance - offset) / wall.length());
+            Point root = wall.a.mix(wall.b, (distance - move) / wall.length());
             boolean cap = (shape.rounded & NORTH) != 0 && root.z < HALF_WIDTH
                 || (shape.rounded & EAST) != 0 && 1 - root.x < HALF_WIDTH
                 || (shape.rounded & SOUTH) != 0 && 1 - root.z < HALF_WIDTH
@@ -730,7 +732,7 @@ final class BoxEdgingMesh {
                 float t = .12f + .76f * random.nextFloat();
                 float y = top - foliage.inset(1 - t);
                 Point p = root.mix(spine(root, shape), foliage.inset(t) / HALF_WIDTH);
-                var normal = wall.outward().scale(1 - t).offset(0, t, 0).normalized();
+                var normal = wall.outward().scale(1 - t).move(0, t, 0).normalized();
                 addShoot(body, p.at(y), normal, .82f + .14f * t, cap ? .70f : .9f, links, random, species);
             } else {
                 float y = bottom + 0.075f + random.nextFloat() * wallRange;

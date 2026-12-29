@@ -2,38 +2,26 @@ package com.oliver.botanikos;
 
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Supplier;
-import net.fabricmc.fabric.api.blockrenderlayer.v1.BlockRenderLayerMap;
 import net.fabricmc.fabric.api.client.model.loading.v1.ModelLoadingPlugin;
-import net.fabricmc.fabric.api.client.rendering.v1.ColorProviderRegistry;
-import net.fabricmc.fabric.api.renderer.v1.Renderer;
-import net.fabricmc.fabric.api.renderer.v1.RendererAccess;
-import net.fabricmc.fabric.api.renderer.v1.material.BlendMode;
-import net.fabricmc.fabric.api.renderer.v1.material.RenderMaterial;
-import net.fabricmc.fabric.api.renderer.v1.mesh.Mesh;
-import net.fabricmc.fabric.api.renderer.v1.mesh.MeshBuilder;
-import net.fabricmc.fabric.api.renderer.v1.mesh.QuadEmitter;
-import net.fabricmc.fabric.api.renderer.v1.model.ForwardingBakedModel;
-import net.fabricmc.fabric.api.renderer.v1.render.RenderContext;
-import net.minecraft.block.Block;
-import net.minecraft.block.BlockState;
-import net.minecraft.client.render.RenderLayer;
-import net.minecraft.client.render.model.BakedModel;
-import net.minecraft.client.render.model.BakedQuad;
-import net.minecraft.client.texture.Sprite;
-import net.minecraft.client.util.ModelIdentifier;
-import net.minecraft.client.util.SpriteIdentifier;
-import net.minecraft.screen.PlayerScreenHandler;
-import net.minecraft.util.Identifier;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.Direction;
-import net.minecraft.util.math.MathHelper;
-import net.minecraft.util.math.random.Random;
-import net.minecraft.world.BlockRenderView;
+import net.fabricmc.fabric.api.client.renderer.v1.Renderer;
+import net.fabricmc.fabric.api.client.renderer.v1.mesh.Mesh;
+import net.fabricmc.fabric.api.client.renderer.v1.mesh.MutableMesh;
+import net.fabricmc.fabric.api.client.renderer.v1.mesh.QuadEmitter;
+import net.fabricmc.fabric.api.client.renderer.v1.mesh.QuadTransform;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.client.resources.model.sprite.Material;
+import net.minecraft.resources.Identifier;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.util.Mth;
+import net.minecraft.util.RandomSource;
+import net.minecraft.client.renderer.block.BlockAndTintGetter;
 
 final class BoxEdgingModels {
 
@@ -41,117 +29,65 @@ final class BoxEdgingModels {
     }
 
     static void register() {
-        Block[] blocks = {Botanikos.BOX_EDGING, Botanikos.YEW_HEDGE};
-        BlockRenderLayerMap.INSTANCE.putBlocks(RenderLayer.getCutoutMipped(), blocks);
         Map<String, Style> styles = Map.of(
             Botanikos.BOX_EDGING_ID.getPath(), new Style(Botanikos.BOX_EDGING, TopiaryMesh.Species.BUXUS,
                 sprite("topiary_buxus"), sprite("topiary_buxus_sprig"), sprite("box_edging_repeat")),
             Botanikos.YEW_HEDGE_ID.getPath(), new Style(Botanikos.YEW_HEDGE, TopiaryMesh.Species.YEW,
                 sprite("topiary_yew"), sprite("topiary_yew_sprig"), sprite("yew_hedge_repeat"))
         );
-        for (Style style : styles.values()) {
-            var foliage = BoxEdgingMesh.Foliage.of(style.species);
-            ColorProviderRegistry.ITEM.register((stack, shade) -> foliage.rgb(shade), style.block);
-        }
         ModelLoadingPlugin.register(context -> {
+            if (!com.oliver.botanikos.client.RendererNotice.available()) return;
             Map<Style, AtlasMeshes> atlases = new ConcurrentHashMap<>();
-            context.modifyModelAfterBake().register((model, bake) -> {
-                if (model == null || !(bake.id() instanceof ModelIdentifier id)
-                    || !id.getNamespace().equals(Botanikos.BOX_EDGING_ID.getNamespace())) {
-                    return model;
-                }
-                Style style = styles.get(id.getPath());
-                if (style == null) {
-                    return model;
-                }
-                AtlasMeshes meshes = atlases.computeIfAbsent(style, variety -> new AtlasMeshes(variety,
-                    bake.textureGetter().apply(variety.leaves), bake.textureGetter().apply(variety.sprigs),
-                    bake.textureGetter().apply(variety.repeat)));
-                return new EdgingModel(model, meshes, id.getVariant().equals("inventory"));
+            context.modifyBlockModelAfterBake().register((model, bake) -> {
+                if (!(bake.state().getBlock() instanceof BoxEdgingBlock)) return model;
+                var style = styles.get(net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(bake.state().getBlock()).getPath());
+                return new EdgingModel(model, atlas(bake.baker(), style, atlases));
+            });
+            context.modifyItemModelAfterBake().register((model, bake) -> {
+                if (!"botanikos".equals(bake.itemId().getNamespace())) return model;
+                Style style = styles.get(bake.itemId().getPath());
+                if (style == null) return model;
+                var meshes = atlas(bake.bakingContext().blockModelBaker(), style, atlases);
+                return GardenModel.item(bake.bakingContext().blockModelBaker(), bake.itemId(),
+                    com.google.common.base.Suppliers.memoize(meshes::inventory));
             });
         });
     }
 
-    private static SpriteIdentifier sprite(String path) {
-        return new SpriteIdentifier(PlayerScreenHandler.BLOCK_ATLAS_TEXTURE, new Identifier("botanikos", "block/" + path));
+    private static AtlasMeshes atlas(net.minecraft.client.resources.model.ModelBaker baker, Style style, Map<Style, AtlasMeshes> atlases) {
+        return atlases.computeIfAbsent(style, variety -> new AtlasMeshes(variety,
+            GardenModel.sprite(baker, variety.leaves), GardenModel.sprite(baker, variety.sprigs),
+            GardenModel.sprite(baker, variety.repeat)));
     }
 
-    private static int profile(BlockState state) {
-        return BoxEdgingMesh.profileKey(BoxEdgingBlock.connectionMask(state), state.get(BoxEdgingBlock.AXIS) == Direction.Axis.X);
+    private static Material sprite(String path) {
+        return new Material(Identifier.fromNamespaceAndPath("botanikos", "block/" + path));
     }
 
-    static final class EdgingModel extends ForwardingBakedModel {
+    static final class EdgingModel extends GardenModel {
         private final AtlasMeshes meshes;
-        private final List<BakedQuad> inventory;
 
-        EdgingModel(BakedModel model, AtlasMeshes meshes, boolean item) {
+        EdgingModel(BlockStateModel model, AtlasMeshes meshes) {
             wrapped = model;
             this.meshes = meshes;
-            inventory = item ? meshes.bake(BoxEdgingMesh.build(0, false, false, 0, -1, -1, 0, 8,
-                0, 0, 0, meshes.style.species), true) : null;
         }
 
         @Override
-        public boolean isVanillaAdapter() {
-            return inventory != null || meshes.renderer == null;
-        }
-
-        @Override
-        public boolean useAmbientOcclusion() {
-            // Inset walls otherwise get one block-light value across the entire face.
-            // Let the renderer interpolate the lightmap, keeping the baked leaf tones.
-            return inventory == null;
-        }
-
-        @Override
-        public Sprite getParticleSprite() {
-            return meshes.leaves;
-        }
-
-        @Override
-        public List<BakedQuad> getQuads(BlockState state, Direction face, Random random) {
-            if (inventory != null) {
-                return face == null ? inventory : List.of();
-            }
-            BlockState actual = state == null ? meshes.style.block.getDefaultState() : state;
-            VanillaFaces fallback = meshes.fallback(profile(actual), actual.get(BoxEdgingBlock.TALL),
-                actual.get(BoxEdgingBlock.LAYERS));
-            if (face == null) {
-                return fallback.body;
-            }
-            return switch (face) {
-                case UP -> fallback.roof;
-                case DOWN -> fallback.bottom;
-                case NORTH -> fallback.ends.get(0);
-                case EAST -> fallback.ends.get(1);
-                case SOUTH -> fallback.ends.get(2);
-                case WEST -> fallback.ends.get(3);
-            };
-        }
-
-        @Override
-        public void emitBlockQuads(BlockRenderView world, BlockState state, BlockPos pos, Supplier<Random> random,
-                                   RenderContext context) {
-            if (isVanillaAdapter()) {
-                super.emitBlockQuads(world, state, pos, random, context);
-                return;
-            }
-            boolean tall = state.get(BoxEdgingBlock.TALL);
-            emitEdging(pos, context, BoxEdgingBlock.survey(state, world, pos), tall, state.get(BoxEdgingBlock.LAYERS));
-        }
-
-        private void emitEdging(BlockPos pos, RenderContext context, BoxEdgingBlock.Layout run, boolean tall, int layers) {
+        public void emitQuads(QuadEmitter emitter, BlockAndTintGetter world, BlockPos pos, BlockState state,
+                              RandomSource random, java.util.function.Predicate<Direction> culled) {
+            boolean tall = state.getValue(BoxEdgingBlock.TALL);
+            int layers = state.getValue(BoxEdgingBlock.LAYERS);
+            var run = BoxEdgingBlock.survey(state, world, pos);
             int key = run.key();
             HedgeSlope bend = run.bend();
-            QuadEmitter emitter = context.getEmitter();
             int phaseIndex = BoxEdgingMesh.phaseIndex(pos.getX(), pos.getY(), pos.getZ());
-            RenderContext.QuadTransform phase = meshes.phases[phaseIndex];
+            QuadTransform phase = meshes.phases[phaseIndex];
             if (!tall) {
                 Parts parts = meshes.parts(key, false, layers, 0, 0, bend);
                 meshes.emit(parts.body, emitter, phase);
                 meshes.emit(parts.roof, emitter, phase);
                 // A supporting block covers only the anchor, not the span beyond its edge.
-                if (key > 15 || layers < 8 || !context.isFaceCulled(Direction.DOWN)) {
+                if (key > 15 || layers < 8 || !culled.test(Direction.DOWN)) {
                     meshes.emit(parts.bottom, emitter, phase);
                 }
                 AccentMeshes accents = meshes.accents(new AccentKey(key, false, layers, 0, 0, key, null, phaseIndex, bend));
@@ -167,7 +103,7 @@ final class BoxEdgingModels {
             BoxEdgingMesh.Profile covering = above == BoxEdgingMesh.NO_CONTACT ? null : new BoxEdgingMesh.Profile(
                 BoxEdgingFootprint.stepProfile(above, key, shorter), shorter & ~above);
             boolean roofVisible = covering != null || visible > 15 || layers < 8
-                || bend != HedgeSlope.FLAT || !context.isFaceCulled(Direction.UP);
+                || bend != HedgeSlope.FLAT || !culled.test(Direction.UP);
             Parts parts = meshes.parts(visible, true, layers, roundedBase, roundedTop, bend);
             meshes.emit(parts.body, emitter, phase);
             for (int side = 0; side < parts.ports.size(); side++) {
@@ -198,7 +134,7 @@ final class BoxEdgingModels {
                 meshes.emit(parts.lowerWalls, emitter, phase);
                 meshes.emitContact(emitter, phase, new Contact(new BoxEdgingMesh.Profile(visible, roundedBase),
                     new BoxEdgingMesh.Profile(below, belowShorter), false, layers, bend));
-            } else if (visible > 15 || layers < 8 || !context.isFaceCulled(Direction.DOWN)) {
+            } else if (visible > 15 || layers < 8 || !culled.test(Direction.DOWN)) {
                 meshes.emit(parts.bottom, emitter, phase);
             }
             AccentMeshes accents = meshes.accents(new AccentKey(visible, true, layers, roundedBase, roundedTop,
@@ -213,25 +149,22 @@ final class BoxEdgingModels {
     static final class AtlasMeshes {
         private final Style style;
         private final BoxEdgingMesh.Foliage foliage;
-        private final Sprite leaves;
-        private final Sprite sprigs;
-        private final Sprite canopy;
+        private final TextureAtlasSprite leaves;
+        private final TextureAtlasSprite sprigs;
+        private final TextureAtlasSprite canopy;
         private final boolean useSheet;
-        private final RenderContext.QuadTransform[] phases;
-        private final Renderer renderer = RendererAccess.INSTANCE.getRenderer();
-        private final RenderMaterial material = renderer == null ? null : renderer.materialFinder()
-            .blendMode(BlendMode.CUTOUT_MIPPED).find();
+        private final QuadTransform[] phases;
+        private final Renderer renderer = Renderer.get();
         private final Cache<PartKey, Parts> parts = CacheBuilder.newBuilder().maximumSize(384).build();
-        private final Map<Integer, VanillaFaces> fallback = new ConcurrentHashMap<>();
         private final Cache<Contact, Mesh> contact = CacheBuilder.newBuilder().maximumSize(512).build();
         private final Cache<AccentKey, AccentMeshes> accents = CacheBuilder.newBuilder().maximumSize(192).build();
 
-        AtlasMeshes(Style style, Sprite leaves, Sprite sprigs, Sprite sheet) {
+        AtlasMeshes(Style style, TextureAtlasSprite leaves, TextureAtlasSprite sprigs, TextureAtlasSprite sheet) {
             this.style = style;
             foliage = BoxEdgingMesh.Foliage.of(style.species);
             this.leaves = leaves;
             this.sprigs = sprigs;
-            useSheet = sheet.getContents().getId().equals(style.repeat.getTextureId());
+            useSheet = sheet.contents().name().equals(style.repeat.sprite());
             canopy = useSheet ? sheet : leaves;
             phases = phases(canopy);
         }
@@ -252,38 +185,6 @@ final class BoxEdgingModels {
             return shared == null ? baked : shared;
         }
 
-        VanillaFaces fallback(int key, boolean tall, int layers) {
-            return fallback.computeIfAbsent((key * 2 + (tall ? 1 : 0)) * 8 + layers - 1, id -> {
-                HedgeSlope bend = HedgeSlope.FLAT;
-                BoxEdgingMesh.Geometry geometry = BoxEdgingMesh.geometry(key, tall, 0, 0, foliage);
-                List<BakedQuad> quads = new ArrayList<>(bake(BoxEdgingMesh.seat(geometry.body(), layers, bend), false));
-                quads.addAll(bake(BoxEdgingMesh.seat(geometry.upperWalls(), layers, bend), false));
-                quads.addAll(bake(BoxEdgingMesh.seat(geometry.lowerWalls(), layers, bend), false));
-                BoxEdgingMesh.Accents accents = BoxEdgingMesh.accents(key, tall, 0, 0, key, null, 0, style.species);
-                quads.addAll(bake(BoxEdgingMesh.seat(accents.walls(), layers, bend), false));
-                var cap = tall ? BoxEdgingMesh.flatRoof(key) : geometry.roof();
-                List<BakedQuad> roof = new ArrayList<>(bake(BoxEdgingMesh.seat(cap, layers, bend), false));
-                roof.addAll(bake(BoxEdgingMesh.seat(accents.roof(), layers, bend), false));
-                roof = List.copyOf(roof);
-                if (!tall) {
-                    quads.addAll(roof);
-                    roof = List.of();
-                }
-                List<List<BakedQuad>> ends = new ArrayList<>(4);
-                for (BoxEdgingMesh.Port port : geometry.ports()) {
-                    List<BakedQuad> end = new ArrayList<>(bake(BoxEdgingMesh.seat(port.raised(), layers, bend), false));
-                    end.addAll(bake(BoxEdgingMesh.seat(port.upper(), layers, bend), false));
-                    ends.add(List.copyOf(end));
-                }
-                List<BakedQuad> bottom = bake(BoxEdgingMesh.seat(geometry.bottom(), layers, bend), false);
-                if (layers < 8) {
-                    quads.addAll(bottom);
-                    bottom = List.of();
-                }
-                return new VanillaFaces(List.copyOf(quads), roof, bottom, List.copyOf(ends));
-            });
-        }
-
         AccentMeshes accents(AccentKey key) {
             AccentMeshes existing = accents.getIfPresent(key);
             if (existing != null) {
@@ -297,7 +198,7 @@ final class BoxEdgingModels {
             return shared == null ? baked : shared;
         }
 
-        void emit(Mesh mesh, QuadEmitter emitter, RenderContext.QuadTransform phase) {
+        void emit(Mesh mesh, QuadEmitter emitter, QuadTransform phase) {
             if (!useSheet) {
                 mesh.outputTo(emitter);
                 return;
@@ -310,7 +211,7 @@ final class BoxEdgingModels {
             });
         }
 
-        void emitContact(QuadEmitter emitter, RenderContext.QuadTransform phase, Contact join) {
+        void emitContact(QuadEmitter emitter, QuadTransform phase, Contact join) {
             if (!join.owned.equals(join.neighbor)) {
                 Mesh existing = contact.getIfPresent(join);
                 if (existing == null) {
@@ -325,22 +226,26 @@ final class BoxEdgingModels {
         }
 
         private Mesh mesh(List<BoxEdgingMesh.Face> faces, int layers, HedgeSlope bend) {
-            MeshBuilder builder = renderer.meshBuilder();
-            QuadEmitter emitter = builder.getEmitter();
+            MutableMesh builder = renderer.mutableMesh();
+            QuadEmitter emitter = builder.emitter();
             for (BoxEdgingMesh.Face face : HedgeUv.split(BoxEdgingMesh.seat(faces, layers, bend))) {
-                Sprite sprite = face.sprig() ? sprigs : canopy;
+                TextureAtlasSprite sprite = face.sprig() ? sprigs : canopy;
                 TopiaryMesh.Vec normal = face.normal();
                 meshFace(emitter, sprite, normal, face.projection(), face.a(), face.b(), face.c(), face.d());
                 if (face.doubleSided()) {
                     meshFace(emitter, sprite, normal.scale(-1), face.projection(), face.d(), face.c(), face.b(), face.a());
                 }
             }
-            return builder.build();
+            return builder.immutableCopy();
         }
 
-        private void meshFace(QuadEmitter emitter, Sprite sprite, TopiaryMesh.Vec normal, int projection,
+        private void meshFace(QuadEmitter emitter, TextureAtlasSprite sprite, TopiaryMesh.Vec normal, int projection,
                               TopiaryMesh.Vertex a, TopiaryMesh.Vertex b, TopiaryMesh.Vertex c, TopiaryMesh.Vertex d) {
-            emitter.fromVanilla(hedgeFace(a, b, c, d, sprite, normal, -1), material, null);
+            TopiaryModels.face(emitter, a, b, c, d, sprite, normal, 0, 0, 0, 1)
+                .ambientOcclusion(net.fabricmc.fabric.api.util.TriState.DEFAULT);
+            for (int i = 0; i < 4; i++) {
+                emitter.color(i, 0xff000000 | foliage.rgb(emitter.color(i) & 255));
+            }
             if (useSheet && projection >= 0) {
                 emitter.tag(projection + 1).uv(0, a.u(), a.v()).uv(1, b.u(), b.v())
                     .uv(2, c.u(), c.v()).uv(3, d.u(), d.v());
@@ -348,11 +253,11 @@ final class BoxEdgingModels {
             emitter.emit();
         }
 
-        private static RenderContext.QuadTransform[] phases(Sprite sprite) {
+        private static QuadTransform[] phases(TextureAtlasSprite sprite) {
             int cycle = BoxEdgingMesh.REPEAT;
-            RenderContext.QuadTransform[] phases = new RenderContext.QuadTransform[cycle * cycle * cycle];
-            float[] uEdges = edges(sprite.getMinU(), sprite.getMaxU());
-            float[] vEdges = edges(sprite.getMinV(), sprite.getMaxV());
+            QuadTransform[] phases = new QuadTransform[cycle * cycle * cycle];
+            float[] uEdges = edges(sprite.getU0(), sprite.getU1());
+            float[] vEdges = edges(sprite.getV0(), sprite.getV1());
             for (int z = 0; z < cycle; z++) {
                 for (int y = 0; y < cycle; y++) {
                     for (int x = 0; x < cycle; x++) {
@@ -366,8 +271,8 @@ final class BoxEdgingModels {
                             int type = quad.tag() - 1;
                             if (type >= 0) {
                                 for (int i = 0; i < 4; i++) {
-                                    quad.uv(i, MathHelper.lerp(quad.u(i), uEdges[u[type]], uEdges[u[type] + 1]),
-                                        MathHelper.lerp(quad.v(i), vEdges[v[type]], vEdges[v[type] + 1]));
+                                    quad.uv(i, Mth.lerp(quad.u(i), uEdges[u[type]], uEdges[u[type] + 1]),
+                                        Mth.lerp(quad.v(i), vEdges[v[type]], vEdges[v[type] + 1]));
                                 }
                                 quad.tag(0);
                             }
@@ -382,55 +287,29 @@ final class BoxEdgingModels {
         private static float[] edges(float low, float high) {
             float[] values = new float[BoxEdgingMesh.REPEAT + 1];
             for (int i = 1; i < values.length - 1; i++) {
-                values[i] = MathHelper.lerp((float) i / BoxEdgingMesh.REPEAT, low, high);
+                values[i] = Mth.lerp((float) i / BoxEdgingMesh.REPEAT, low, high);
             }
             values[0] = Math.nextUp(low);
             values[values.length - 1] = Math.nextDown(high);
             return values;
         }
 
-        private List<BakedQuad> bake(List<BoxEdgingMesh.Face> faces, boolean item) {
-            List<BakedQuad> quads = new ArrayList<>(faces.size());
-            for (BoxEdgingMesh.Face face : faces) {
-                boolean phased = useSheet && !item && !face.sprig();
-                Sprite sprite = face.sprig() ? sprigs : phased ? canopy : leaves;
-                TopiaryMesh.Vec normal = face.normal();
-                int tint = item ? Math.round((face.a().tone() + face.b().tone() + face.c().tone() + face.d().tone()) * 63.75f) : -1;
-                TopiaryMesh.Vertex a = phased ? originUv(face, face.a()) : face.a();
-                TopiaryMesh.Vertex b = phased ? originUv(face, face.b()) : face.b();
-                TopiaryMesh.Vertex c = phased ? originUv(face, face.c()) : face.c();
-                TopiaryMesh.Vertex d = phased ? originUv(face, face.d()) : face.d();
-                quads.add(hedgeFace(a, b, c, d, sprite, normal, tint));
+        Mesh inventory() {
+            var builder = renderer.mutableMesh();
+            var emitter = builder.emitter();
+            for (var face : BoxEdgingMesh.build(0, false, false, 0, -1, -1, 0, 8, 0, 0, 0, style.species)) {
+                var sprite = face.sprig() ? sprigs : leaves;
+                meshFace(emitter, sprite, face.normal(), -1, face.a(), face.b(), face.c(), face.d());
                 if (face.doubleSided()) {
-                    quads.add(hedgeFace(d, c, b, a, sprite, normal.scale(-1), tint));
+                    meshFace(emitter, sprite, face.normal().scale(-1), -1, face.d(), face.c(), face.b(), face.a());
                 }
             }
-            return List.copyOf(quads);
-        }
-
-        private BakedQuad hedgeFace(TopiaryMesh.Vertex a, TopiaryMesh.Vertex b, TopiaryMesh.Vertex c,
-                                    TopiaryMesh.Vertex d, Sprite sprite, TopiaryMesh.Vec normal, int tint) {
-            BakedQuad face = TopiaryModels.bakeFace(a, b, c, d, sprite, normal, 0, 0, 0, 1, tint);
-            // Items receive the same colour from their tint provider. For blocks, convert the
-            // fresh quad's greyscale shades to packed ABGR once, before caching the mesh.
-            if (tint < 0) {
-                int[] vertices = face.getVertexData();
-                for (int i = 3; i < vertices.length; i += 8) {
-                    int rgb = foliage.rgb(vertices[i] & 255);
-                    vertices[i] = Integer.reverseBytes(rgb << 8 | 255);
-                }
-            }
-            return face;
-        }
-
-        private static TopiaryMesh.Vertex originUv(BoxEdgingMesh.Face face, TopiaryMesh.Vertex vertex) {
-            return new TopiaryMesh.Vertex(vertex.position(), BoxEdgingMesh.textureU(face, vertex, 0, 0, 0),
-                BoxEdgingMesh.textureV(face, vertex, 0, 0, 0), vertex.tone());
+            return builder.immutableCopy();
         }
     }
 
-    record Style(Block block, TopiaryMesh.Species species, SpriteIdentifier leaves, SpriteIdentifier sprigs,
-                 SpriteIdentifier repeat) {
+    record Style(Block block, TopiaryMesh.Species species, Material leaves, Material sprigs,
+                 Material repeat) {
     }
 
     private record PartKey(int profile, boolean tall, int layers, int roundedBase, int roundedTop, HedgeSlope bend) {
@@ -447,10 +326,6 @@ final class BoxEdgingModels {
 
     private record AccentKey(int profile, boolean tall, int layers, int roundedBase, int roundedTop, int links,
                              BoxEdgingMesh.Profile covering, int phase, HedgeSlope bend) {
-    }
-
-    private record VanillaFaces(List<BakedQuad> body, List<BakedQuad> roof, List<BakedQuad> bottom,
-                                List<List<BakedQuad>> ends) {
     }
 
     private record Contact(BoxEdgingMesh.Profile owned, BoxEdgingMesh.Profile neighbor, boolean top, int layers, HedgeSlope bend) {

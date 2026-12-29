@@ -130,7 +130,7 @@ final class TopiaryMesh {
             for (int i = 0; i < sectors; i++) {
                 float angle = FULL_TURN * i / sectors;
                 Vec ray = new Vec((float) Math.cos(angle), 0, (float) Math.sin(angle));
-                Vec point = ray.scale(radius).offset(crown.center, bottom + height * h, crown.center);
+                Vec point = ray.scale(radius).move(crown.center, bottom + height * h, crown.center);
                 ring[i] = new Vertex(point, 0, 0, tone(crown.normal(ray, h)) * surface.light);
             }
             for (int i = 0; i < sectors; i++) {
@@ -161,11 +161,11 @@ final class TopiaryMesh {
         for (int row = 0; row <= divisions; row++) {
             float across = -1.0f + 2.0f * row / divisions;
             for (int column = 0; column <= divisions; column++) {
-                float down = -1.0f + 2.0f * column / divisions;
+                float below = -1.0f + 2.0f * column / divisions;
                 Vec cube = switch (axis) {
-                    case 0 -> new Vec(side, across, down);
-                    case 1 -> new Vec(down, side, across);
-                    default -> new Vec(across, down, side);
+                    case 0 -> new Vec(side, across, below);
+                    case 1 -> new Vec(below, side, across);
+                    default -> new Vec(across, below, side);
                 };
                 Vec direction = cube.normalized();
                 // Small irregularities keep the openings from revealing a perfectly concentric inner edge.
@@ -295,7 +295,7 @@ final class TopiaryMesh {
             Vec ray = new Vec((float) Math.cos(angle), 0, (float) Math.sin(angle));
             if (crown.form == TopiaryForm.BALL) {
                 float y = 1 - 2 * fraction;
-                Vec normal = ray.scale((float) Math.sqrt(1 - y * y)).offset(0, y, 0);
+                Vec normal = ray.scale((float) Math.sqrt(1 - y * y)).move(0, y, 0);
                 return new Shoot(crown.point(normal, 0), normal);
             }
             float target = fraction * area();
@@ -304,7 +304,7 @@ final class TopiaryMesh {
             }
             float t = (target - areas[band - 1]) / (areas[band] - areas[band - 1]);
             float h = 1 - (band - 1 + t) / BANDS;
-            Vec point = ray.scale(crown.radius * crown.form.profile(h)).offset(crown.center,
+            Vec point = ray.scale(crown.radius * crown.form.profile(h)).move(crown.center,
                 crown.clearance + 2 * crown.verticalRadius * h, crown.center);
             return new Shoot(point, crown.normal(ray, h));
         }
@@ -354,7 +354,7 @@ final class TopiaryMesh {
             }
             for (int side = 0; side <= sides; side++) {
                 float u = 0.11f + (float) side / sides * (FULL_TURN * base);
-                Vec point = outward[side].scale(radii[level] * shape[side]).offset(dx, heights[level], dz);
+                Vec point = outward[side].scale(radii[level] * shape[side]).move(dx, heights[level], dz);
                 rings[level][side] = new Vertex(point, u, 1.0f + stemBottom - heights[level], tone(outward[side]) - 0.04f);
             }
         }
@@ -383,7 +383,7 @@ final class TopiaryMesh {
         Vec normal(Vec ray, float h) {
             float lo = Math.max(0, h - 0.001f), hi = Math.min(1, h + 0.001f);
             float dr = radius * (form.profile(hi) - form.profile(lo));
-            return ray.scale(2 * verticalRadius * (hi - lo)).offset(0, -dr, 0).normalized();
+            return ray.scale(2 * verticalRadius * (hi - lo)).move(0, -dr, 0).normalized();
         }
 
         Vec point(Vec direction, float inset) {
@@ -434,7 +434,7 @@ final class TopiaryMesh {
     }
 
     private static Vertex project(Vertex vertex, int x, int y, int z, int projection, Surface surface) {
-        Vec position = vertex.position.offset(-x, -y, -z);
+        Vec position = vertex.position.move(-x, -y, -z);
         int axis = projection >= 3 ? projection - 3 : projection;
         float u = axis == 0 ? position.z : position.x;
         float v = axis == 1 ? position.z : 1.0f - position.y;
@@ -614,16 +614,16 @@ final class TopiaryMesh {
             };
         }
 
-        Vec offset(float dx, float dy, float dz) {
+        Vec move(float dx, float dy, float dz) {
             return new Vec(x + dx, y + dy, z + dz);
         }
 
         Vec plus(Vec other) {
-            return offset(other.x, other.y, other.z);
+            return move(other.x, other.y, other.z);
         }
 
         Vec minus(Vec other) {
-            return offset(-other.x, -other.y, -other.z);
+            return move(-other.x, -other.y, -other.z);
         }
 
         Vec scale(float multiplier) {

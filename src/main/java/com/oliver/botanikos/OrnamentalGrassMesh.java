@@ -30,8 +30,8 @@ final class OrnamentalGrassMesh {
     // Coordinates start at the bottom left of a card. Texture V runs down the page.
     record Face(int page, float u0, float v0, float u1, float v1,
                 float ox, float oy, float oz, float rx, float ry, float rz, float ux, float uy, float uz) {
-        private static float component(int corner, float origin, float right, float up) {
-            return origin + (corner == 1 || corner == 2 ? right : 0) + (corner >= 2 ? up : 0);
+        private static float component(int corner, float origin, float right, float above) {
+            return origin + (corner == 1 || corner == 2 ? right : 0) + (corner >= 2 ? above : 0);
         }
 
         float x(int corner) {

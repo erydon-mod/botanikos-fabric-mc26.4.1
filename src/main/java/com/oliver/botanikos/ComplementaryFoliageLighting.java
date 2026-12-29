@@ -4,10 +4,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.StringJoiner;
 import java.util.regex.Pattern;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.texture.Sprite;
-import net.minecraft.screen.PlayerScreenHandler;
-import net.minecraft.util.Identifier;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.resources.Identifier;
 import org.joml.Vector4f;
 
 /** Applies Complementary's leaf lighting to quads identified by their stitched sprite. */
@@ -41,13 +40,13 @@ public final class ComplementaryFoliageLighting {
             sprite("mowed_lawn_fronds"), sprite("mowed_lawn_blades"), sprite("mowed_lawn_blades_profile")
         ));
         for (int page = 0; page < OrnamentalGrassMesh.PAGE_COUNT; page++) {
-            sprites.add(new Identifier("botanikos", OrnamentalGrassMesh.pagePath(page)));
+            sprites.add(Identifier.fromNamespaceAndPath("botanikos", OrnamentalGrassMesh.pagePath(page)));
         }
         return List.copyOf(sprites);
     }
 
     private static Identifier sprite(String name) {
-        return new Identifier("botanikos", "block/" + name);
+        return Identifier.fromNamespaceAndPath("botanikos", "block/" + name);
     }
 
     public static String uniformName(int index) {
@@ -55,9 +54,9 @@ public final class ComplementaryFoliageLighting {
     }
 
     public static Vector4f bounds(Identifier id) {
-        Sprite sprite = MinecraftClient.getInstance().getSpriteAtlas(PlayerScreenHandler.BLOCK_ATLAS_TEXTURE).apply(id);
-        return sprite.getContents().getId().equals(id)
-            ? new Vector4f(sprite.getMinU(), sprite.getMinV(), sprite.getMaxU(), sprite.getMaxV())
+        TextureAtlasSprite sprite = Minecraft.getInstance().getAtlasManager().getAtlasOrThrow(net.minecraft.data.AtlasIds.BLOCKS).getSprite(id);
+        return sprite.contents().name().equals(id)
+            ? new Vector4f(sprite.getU0(), sprite.getV0(), sprite.getU1(), sprite.getV1())
             : new Vector4f(1.0f, 1.0f, 0.0f, 0.0f);
     }
 

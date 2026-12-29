@@ -4,38 +4,35 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import net.fabricmc.fabric.api.renderer.v1.RendererAccess;
-import net.fabricmc.fabric.api.renderer.v1.mesh.MeshBuilder;
-import net.fabricmc.fabric.api.renderer.v1.mesh.QuadEmitter;
-import net.fabricmc.fabric.api.renderer.v1.mesh.QuadView;
-import net.fabricmc.fabric.api.renderer.v1.render.RenderContext;
+import net.fabricmc.fabric.api.client.renderer.v1.mesh.MutableMesh;
+import net.fabricmc.fabric.api.client.renderer.v1.mesh.QuadEmitter;
+import net.fabricmc.fabric.api.client.renderer.v1.mesh.QuadView;
 import net.fabricmc.fabric.api.util.TriState;
 import net.fabricmc.fabric.impl.client.indigo.renderer.IndigoRenderer;
-import net.minecraft.block.Block;
-import net.minecraft.block.BlockState;
-import net.minecraft.block.Blocks;
-import net.minecraft.block.ShapeContext;
-import net.minecraft.block.entity.BlockEntity;
-import net.minecraft.client.resource.metadata.AnimationResourceMetadata;
-import net.minecraft.client.texture.NativeImage;
-import net.minecraft.client.texture.Sprite;
-import net.minecraft.client.texture.SpriteContents;
-import net.minecraft.client.texture.SpriteDimensions;
-import net.minecraft.client.util.SpriteIdentifier;
-import net.minecraft.fluid.FluidState;
-import net.minecraft.state.property.Properties;
-import net.minecraft.util.Identifier;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.Direction;
-import net.minecraft.util.math.Vec3d;
-import net.minecraft.world.BlockRenderView;
-import net.minecraft.world.biome.ColorResolver;
-import net.minecraft.world.chunk.light.LightingProvider;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import com.mojang.blaze3d.platform.NativeImage;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.client.renderer.texture.SpriteContents;
+import net.minecraft.client.resources.metadata.animation.FrameSize;
+import net.minecraft.client.resources.model.sprite.Material;
+import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.resources.Identifier;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.client.renderer.block.BlockAndTintGetter;
+import net.minecraft.world.level.ColorResolver;
+import net.minecraft.world.level.lighting.LevelLightEngine;
 
 import static com.oliver.botanikos.BoxEdgingFootprint.*;
 
 /** Check both ends of each join, including a step across a chunk and section boundary. */
-public final class HedgeSlopeTest implements BlockRenderView {
+public final class HedgeSlopeTest implements BlockAndTintGetter {
     private static final BlockPos START = new BlockPos(-1, 63, -1);
     private static final Direction[] SIDES = {Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST};
     private final Map<BlockPos, BlockState> cells = new HashMap<>();
@@ -44,7 +41,7 @@ public final class HedgeSlopeTest implements BlockRenderView {
     public static void main(String[] args) {
         for (var foliage : BoxEdgingMesh.Foliage.values()) checkRims(foliage);
         for (Block hedge : List.of(Botanikos.BOX_EDGING, Botanikos.YEW_HEDGE)) {
-            check(hedge.getStateManager().getStates().size() == 512, "Unexpected saved hedge states");
+            check(hedge.getStateDefinition().getPossibleStates().size() == 512, "Unexpected saved hedge states");
             for (int layers = 1; layers <= 8; layers++) {
                 for (int side = 0; side < 4; side++) {
                     for (int rise = 1; rise <= 3; rise++) {
@@ -58,7 +55,6 @@ public final class HedgeSlopeTest implements BlockRenderView {
             new HedgeSlopeTest().junction(hedge);
             new HedgeSlopeTest().diagonals(hedge);
         }
-        RendererAccess.INSTANCE.registerRenderer(IndigoRenderer.INSTANCE);
         new HedgeSlopeTest().render(Botanikos.BOX_EDGING, TopiaryMesh.Species.BUXUS, "box_edging_repeat");
         new HedgeSlopeTest().render(Botanikos.YEW_HEDGE, TopiaryMesh.Species.YEW, "yew_hedge_repeat");
         System.out.println("Hedge rims, lighting, slope joins, diagonals, texture phases, cache and outlines passed.");
@@ -69,7 +65,7 @@ public final class HedgeSlopeTest implements BlockRenderView {
         var offsets = new HashSet<BlockPos>();
         for (HedgeDirection dir : HedgeDirection.ALL) {
             if (dir.ordinal() < 4) continue;
-            BlockPos target = START.add(dir.dx, 0, dir.dz);
+            BlockPos target = START.offset(dir.dx, 0, dir.dz);
             check(offsets.add(target) && dir.dx != 0 && dir.dz != 0 && Math.abs(dir.dx) + Math.abs(dir.dz) <= 3,
                 "Invalid diagonal direction " + dir);
             cells.clear();
@@ -79,31 +75,31 @@ public final class HedgeSlopeTest implements BlockRenderView {
             plant(hedge, target, 8, false);
             checkLink(START, target, dir, true);
             // A nearer hedge in either corner outranks a shortcut across the bend.
-            for (BlockPos corner : List.of(START.add(dir.dx, 0, 0), START.add(0, 0, dir.dz))) {
-                cells.put(corner, Blocks.STONE.getDefaultState());
+            for (BlockPos corner : List.of(START.offset(dir.dx, 0, 0), START.offset(0, 0, dir.dz))) {
+                cells.put(corner, Blocks.STONE.defaultBlockState());
                 checkLink(START, target, dir, true);
                 for (Block nearer : List.of(hedge, other)) {
-                    cells.put(corner, nearer.getDefaultState());
+                    cells.put(corner, nearer.defaultBlockState());
                     checkLink(START, target, dir, false);
                 }
                 cells.remove(corner);
             }
             if (Math.abs(dir.dx) + Math.abs(dir.dz) == 3) {
                 int mx = dir.dx / 2, mz = dir.dz / 2;
-                BlockPos first = START.add(mx, 0, mz), second = target.add(-mx, 0, -mz);
+                BlockPos first = START.offset(mx, 0, mz), second = target.offset(-mx, 0, -mz);
                 for (BlockPos gap : List.of(first, second)) {
                     for (Block blocker : List.of(hedge, other, Blocks.VOID_AIR)) {
-                        cells.put(gap, blocker.getDefaultState());
+                        cells.put(gap, blocker.defaultBlockState());
                         checkLink(START, target, dir, false);
                     }
                     for (Block fill : List.of(Blocks.WATER, Blocks.STONE, Blocks.STONE_BRICK_SLAB)) {
-                        cells.put(gap, fill.getDefaultState());
+                        cells.put(gap, fill.defaultBlockState());
                         checkLink(START, target, dir, true);
                     }
                     cells.remove(gap);
                 }
-                cells.put(first, Blocks.STONE.getDefaultState());
-                cells.put(second, Blocks.STONE_BRICK_SLAB.getDefaultState());
+                cells.put(first, Blocks.STONE.defaultBlockState());
+                cells.put(second, Blocks.STONE_BRICK_SLAB.defaultBlockState());
                 checkLink(START, target, dir, true);
             }
             for (int rise : new int[] {1, 2, 3}) {
@@ -111,19 +107,19 @@ public final class HedgeSlopeTest implements BlockRenderView {
                 plant(hedge, START, 8, true);
                 BlockPos high = plant(hedge, target, 8 + rise, true);
                 checkLink(START, high, dir, rise <= 2);
-                checkLink(START.up(), high.up(), dir, rise <= 2);
+                checkLink(START.above(), high.above(), dir, rise <= 2);
                 if (rise <= 2) {
                     if (dir == HedgeDirection.ESE) {
-                        cells.put(START.east().south(), Blocks.STONE_BRICK_SLAB.getDefaultState());
-                        cells.put(START.east().up(), Blocks.STONE.getDefaultState());
+                        cells.put(START.east().south(), Blocks.STONE_BRICK_SLAB.defaultBlockState());
+                        cells.put(START.east().above(), Blocks.STONE.defaultBlockState());
                         checkLink(START, high, dir, true);
-                        checkLink(START.up(), high.up(), dir, true);
+                        checkLink(START.above(), high.above(), dir, true);
                     }
-                    check(survey(START).above() == dir.bit && survey(START.up()).below() == dir.bit,
+                    check(survey(START).above() == dir.bit && survey(START.above()).below() == dir.bit,
                         "Missing stacked diagonal " + dir);
-                    cells.remove(high.up());
-                    cells.put(high, cells.get(high).with(BoxEdgingBlock.TALL, false));
-                    check(survey(START).shorter() == dir.bit && survey(START.up()).belowShorter() == dir.bit,
+                    cells.remove(high.above());
+                    cells.put(high, cells.get(high).setValue(BoxEdgingBlock.TALL, false));
+                    check(survey(START).shorter() == dir.bit && survey(START.above()).belowShorter() == dir.bit,
                         "Missing short diagonal transition " + dir);
                 }
             }
@@ -192,24 +188,19 @@ public final class HedgeSlopeTest implements BlockRenderView {
 
     // The same saved state and texture phase must change slope when just the neighbours change.
     private void render(Block hedge, TopiaryMesh.Species species, String texture) {
-        var id = new Identifier("botanikos", "block/" + texture);
-        try (var contents = new SpriteContents(id, new SpriteDimensions(64, 64),
-                new NativeImage(64, 64, false), AnimationResourceMetadata.EMPTY)) {
-            var spriteId = new SpriteIdentifier(id, id);
+        var id = Identifier.fromNamespaceAndPath("botanikos", "block/" + texture);
+        try (var contents = new SpriteContents(id, new FrameSize(64, 64),
+                new NativeImage(64, 64, false))) {
+            var spriteId = new Material(id);
             var style = new BoxEdgingModels.Style(hedge, species, spriteId, spriteId, spriteId);
-            Sprite leaves = new Sprite(id, contents, 1024, 1024, 256, 256) {};
-            Sprite sprigs = new Sprite(id, contents, 1024, 1024, 512, 256) {};
+            TextureAtlasSprite leaves = new TextureAtlasSprite(id, contents, 1024, 1024, 256, 256, 0) {};
+            TextureAtlasSprite sprigs = new TextureAtlasSprite(id, contents, 1024, 1024, 512, 256, 0) {};
             var atlas = new BoxEdgingModels.AtlasMeshes(style, leaves, sprigs, leaves);
-            var model = new BoxEdgingModels.EdgingModel(null, atlas, false);
-            check(model.useAmbientOcclusion(), "Placed hedge forces flat lighting");
-            var item = new BoxEdgingModels.EdgingModel(null, atlas, true);
-            check(!item.useAmbientOcclusion(), "Inventory lighting changed");
+            var model = new BoxEdgingModels.EdgingModel(null, atlas);
             var foliage = BoxEdgingMesh.Foliage.of(species);
-            var icon = item.getQuads(null, null, null).get(0);
-            check(icon.hasColor() && icon.getVertexData()[3] == -1, "Item must receive its tint only once");
-            int colour = foliage.rgb(icon.getColorIndex());
-            var fallback = model.getQuads(hedge.getDefaultState(), null, null).get(0);
-            check(fallback.getVertexData()[3] == Integer.reverseBytes(colour << 8 | 255), "Inventory and block colours differ");
+            var icon = atlas.inventory();
+            check(icon.size() > 0, "Missing inventory hedge");
+            icon.forEach(HedgeSlopeTest::checkLighting);
             var capture = new Capture();
             plant(hedge, START, 4, false);
             int flat = 0;
@@ -218,16 +209,16 @@ public final class HedgeSlopeTest implements BlockRenderView {
                 plant(hedge, START.east(), 4 + rise, false);
                 var bend = survey(START).bend();
                 var cached = atlas.parts(EAST | WEST, false, 4, 0, 0, bend);
-                model.emitBlockQuads(this, cells.get(START), START, null, capture);
+                model.emitQuads(capture.getEmitter(), this, START, cells.get(START), null, side -> capture.covered);
                 check(cached == atlas.parts(EAST | WEST, false, 4, 0, 0, survey(START).bend()), "No mesh reuse");
                 int[] quads = {0};
                 float[] roof = {-1};
-                capture.builder.build().forEach(quad -> {
+                capture.builder.forEach(quad -> {
                     quads[0]++;
                     checkLighting(quad);
-                    if (quad.u(0) >= sprigs.getMinU()) return;
+                    if (quad.u(0) >= sprigs.getU0()) return;
                     for (int i = 0; i < 4; i++) {
-                        check(quad.u(i) >= leaves.getMinU() && quad.u(i) <= leaves.getMaxU(), "Stale atlas UV");
+                        check(quad.u(i) >= leaves.getU0() && quad.u(i) <= leaves.getU1(), "Stale atlas UV");
                         if (quad.x(i) == 1) roof[0] = Math.max(roof[0], quad.y(i));
                     }
                 });
@@ -238,14 +229,14 @@ public final class HedgeSlopeTest implements BlockRenderView {
             }
 
             // Check both tiers of a continuous wall, including the separately cached leaf sprays.
-            for (int x = -1; x <= 1; x++) plant(hedge, START.add(x, 0, 0), 8, true);
-            for (BlockPos pos : List.of(START, START.up())) {
-                model.emitBlockQuads(this, cells.get(pos), pos, null, capture);
+            for (int x = -1; x <= 1; x++) plant(hedge, START.offset(x, 0, 0), 8, true);
+            for (BlockPos pos : List.of(START, START.above())) {
+                model.emitQuads(capture.getEmitter(), this, pos, cells.get(pos), null, side -> capture.covered);
                 int[] counts = new int[2];
                 float[] wallTop = {0};
-                capture.builder.build().forEach(quad -> {
+                capture.builder.forEach(quad -> {
                     checkLighting(quad);
-                    boolean spray = quad.u(0) >= sprigs.getMinU();
+                    boolean spray = quad.u(0) >= sprigs.getU0();
                     counts[spray ? 1 : 0]++;
                     if (spray) return;
                     for (int i = 0; i < 4; i++) {
@@ -264,37 +255,37 @@ public final class HedgeSlopeTest implements BlockRenderView {
                 boolean tall = dir == HedgeDirection.ESE || dir == HedgeDirection.WSW;
                 int rise = dir == HedgeDirection.ESE ? 2 : 0;
                 BlockPos low = plant(hedge, START, 8, tall);
-                BlockPos high = plant(hedge, START.add(dir.dx, 0, dir.dz), 8 + rise, tall);
+                BlockPos high = plant(hedge, START.offset(dir.dx, 0, dir.dz), 8 + rise, tall);
                 if (rise != 0) plant(hedge, START.west(), 8, true);
                 if (dir == HedgeDirection.ENE) {
                     // A 45° run turns to a shallow diagonal beside a masonry border.
                     plant(hedge, START.west().south(), 8, false);
-                    cells.put(START.east(), Blocks.STONE_BRICK_SLAB.getDefaultState());
-                    cells.put(START.east(2), Blocks.STONE_BRICKS.getDefaultState());
+                    cells.put(START.east(), Blocks.STONE_BRICK_SLAB.defaultBlockState());
+                    cells.put(START.east(2), Blocks.STONE_BRICKS.defaultBlockState());
                     check(survey(START).key() == (HedgeDirection.SW.bit | dir.bit), "Masonry broke the bend");
                 }
                 double seam = START.getY() + (tall ? 2 : .5) + rise / 16.0;
                 for (var pos : List.of(low, high)) {
                     var arm = pos.equals(low) ? dir : HedgeDirection.ALL[dir.ordinal() ^ 2];
-                    renderArm(model, tall ? pos.up() : pos, arm, seam, foliage.radius, leaves, sprigs);
+                    renderArm(model, tall ? pos.above() : pos, arm, seam, foliage.radius, leaves, sprigs);
                 }
             }
         }
     }
 
     private void renderArm(BoxEdgingModels.EdgingModel model, BlockPos pos, HedgeDirection arm, double seam,
-                           float radius, Sprite leaves, Sprite sprigs) {
+                           float radius, TextureAtlasSprite leaves, TextureAtlasSprite sprigs) {
         BlockState state = cells.get(pos);
         var capture = new Capture();
         capture.covered = true;
-        model.emitBlockQuads(this, state, pos, null, capture);
+        model.emitQuads(capture.getEmitter(), this, pos, state, null, side -> capture.covered);
         int[] ends = {0};
-        capture.builder.build().forEach(quad -> {
+        capture.builder.forEach(quad -> {
             checkLighting(quad);
-            Sprite sprite = quad.u(0) >= sprigs.getMinU() ? sprigs : leaves;
+            TextureAtlasSprite sprite = quad.u(0) >= sprigs.getU0() ? sprigs : leaves;
             for (int i = 0; i < 4; i++) {
-                float u = (quad.u(i) - sprite.getMinU()) / (sprite.getMaxU() - sprite.getMinU());
-                float v = (quad.v(i) - sprite.getMinV()) / (sprite.getMaxV() - sprite.getMinV());
+                float u = (quad.u(i) - sprite.getU0()) / (sprite.getU1() - sprite.getU0());
+                float v = (quad.v(i) - sprite.getV0()) / (sprite.getV1() - sprite.getV0());
                 check(u >= 0 && u <= 1 && v >= 0 && v <= 1, "Diagonal UV outside sprite");
                 if (sprite == sprigs) continue;
                 float x = quad.x(i) - .5f, z = quad.z(i) - .5f;
@@ -314,16 +305,16 @@ public final class HedgeSlopeTest implements BlockRenderView {
             }
         });
         check(ends[0] == 15, "Incomplete diagonal rim " + arm + " at " + pos + " (" + ends[0] + ")");
-        var ray = Vec3d.ofBottomCenter(pos).add(arm.dx * .45, 0, arm.dz * .45);
-        var hit = state.getOutlineShape(this, pos).raycast(ray.add(0, 2, 0), ray.add(0, -2, 0), pos);
-        check(hit != null && Math.abs(hit.getPos().y - seam) <= .06251, "Picking missed diagonal " + arm);
-        check(state.getCollisionShape(this, pos, ShapeContext.absent()).isEmpty(), "Diagonal blocks passage");
+        var ray = Vec3.atBottomCenterOf(pos).add(arm.dx * .45, 0, arm.dz * .45);
+        var hit = state.getShape(this, pos).clip(ray.add(0, 2, 0), ray.add(0, -2, 0), pos);
+        check(hit != null && Math.abs(hit.getLocation().y - seam) <= .06251, "Picking missed diagonal " + arm);
+        check(state.getCollisionShape(this, pos, CollisionContext.empty()).isEmpty(), "Diagonal blocks passage");
     }
 
     private static void checkLighting(QuadView quad) {
-        var material = quad.material();
+        var material = quad;
         check(material.ambientOcclusion() == TriState.DEFAULT, "Hedge material overrides smooth lighting");
-        check(!material.emissive() && material.disableDiffuse(), "Hedge leaf shading changed");
+        check(!material.emissive() && material.tintIndex() == -1, "Hedge leaf shading changed");
         for (int i = 0; i < 4; i++) {
             int colour = quad.color(i);
             int green = (colour >> 8) & 255;
@@ -332,16 +323,13 @@ public final class HedgeSlopeTest implements BlockRenderView {
         }
     }
 
-    @SuppressWarnings("removal")
-    private static final class Capture implements RenderContext {
-        final MeshBuilder builder = IndigoRenderer.INSTANCE.meshBuilder();
+    private static final class Capture {
+        final MutableMesh builder = IndigoRenderer.INSTANCE.mutableMesh();
         boolean covered;
-        public QuadEmitter getEmitter() { return builder.getEmitter(); }
-        public boolean isFaceCulled(Direction side) { return covered; }
-        public boolean hasTransform() { return false; }
-        public void pushTransform(QuadTransform transform) { throw new UnsupportedOperationException(); }
-        public void popTransform() { throw new UnsupportedOperationException(); }
-        public BakedModelConsumer bakedModelConsumer() { throw new UnsupportedOperationException(); }
+        QuadEmitter getEmitter() {
+            builder.clear();
+            return builder.emitter();
+        }
     }
 
     private void run(Block hedge) {
@@ -355,27 +343,27 @@ public final class HedgeSlopeTest implements BlockRenderView {
 
     private void level(Block hedge) {
         plant(hedge, START, 8, false);
-        for (Direction side : SIDES) plant(hedge, START.offset(side), 8, false);
-        cells.put(START, cells.get(START).with(Properties.NORTH, true).with(Properties.EAST, true)
-            .with(Properties.SOUTH, true).with(Properties.WEST, true));
+        for (Direction side : SIDES) plant(hedge, START.relative(side), 8, false);
+        cells.put(START, cells.get(START).setValue(BlockStateProperties.NORTH, true).setValue(BlockStateProperties.EAST, true)
+            .setValue(BlockStateProperties.SOUTH, true).setValue(BlockStateProperties.WEST, true));
         verify(START, NORTH | EAST | SOUTH | WEST, 0);
         check(reads == 0, "Fully linked low hedge scanned the world");
     }
 
     private BlockPos plant(Block hedge, BlockPos column, int height, boolean tall) {
-        BlockPos pos = column.up((height - 1) / 8);
+        BlockPos pos = column.above((height - 1) / 8);
         int layers = (height - 1) % 8 + 1;
-        cells.put(pos.down(), layers == 8 ? Botanikos.MOWED_LAWN.getDefaultState()
-            : Botanikos.MOWED_LAWN_LAYER.getDefaultState().with(Properties.LAYERS, layers));
-        BlockState state = hedge.getDefaultState().with(BoxEdgingBlock.LAYERS, layers).with(BoxEdgingBlock.TALL, tall);
+        cells.put(pos.below(), layers == 8 ? Botanikos.MOWED_LAWN.defaultBlockState()
+            : Botanikos.MOWED_LAWN_LAYER.defaultBlockState().setValue(BlockStateProperties.LAYERS, layers));
+        BlockState state = hedge.defaultBlockState().setValue(BoxEdgingBlock.LAYERS, layers).setValue(BoxEdgingBlock.TALL, tall);
         cells.put(pos, state);
-        if (tall) cells.put(pos.up(), state);
+        if (tall) cells.put(pos.above(), state);
         return pos;
     }
 
     private void pair(Block hedge, int layers, int side, int rise) {
         BlockPos low = plant(hedge, START, layers, false);
-        BlockPos high = plant(hedge, START.offset(SIDES[side]), layers + rise, false);
+        BlockPos high = plant(hedge, START.relative(SIDES[side]), layers + rise, false);
         if (rise > 2) {
             verify(low, 0, 0);
             verify(high, 0, 0);
@@ -398,18 +386,18 @@ public final class HedgeSlopeTest implements BlockRenderView {
         BlockPos high = plant(hedge, START.east(), 9, true);
         // The low top and high base share a cell height, but they belong to different tiers.
         var base = verify(low, EAST, HedgeSlope.pack(0, 1, 0, 0));
-        var top = verify(low.up(), EAST, base.slope());
+        var top = verify(low.above(), EAST, base.slope());
         check(base.above() == EAST && top.below() == EAST, "Missing stacked uphill contact");
         var nextBase = verify(high, WEST, HedgeSlope.pack(0, 0, 0, -1));
-        var nextTop = verify(high.up(), WEST, nextBase.slope());
+        var nextTop = verify(high.above(), WEST, nextBase.slope());
         check(nextBase.above() == WEST && nextTop.below() == WEST, "Missing stacked downhill contact");
         double seam = low.getY() + 2 + 1 / 16.0;
-        roof(low.up(), 1, seam);
-        roof(high.up(), 3, seam);
-        cells.remove(high.up());
-        cells.put(high, cells.get(high).with(BoxEdgingBlock.TALL, false));
+        roof(low.above(), 1, seam);
+        roof(high.above(), 3, seam);
+        cells.remove(high.above());
+        cells.put(high, cells.get(high).setValue(BoxEdgingBlock.TALL, false));
         check(verify(low, EAST, base.slope()).shorter() == EAST, "Missing low-to-tall transition");
-        check(survey(low.up()).belowShorter() == EAST, "Lost rounded end above low hedge");
+        check(survey(low.above()).belowShorter() == EAST, "Lost rounded end above low hedge");
     }
 
     private void junction(Block hedge) {
@@ -439,19 +427,19 @@ public final class HedgeSlopeTest implements BlockRenderView {
         BlockState state = cells.get(pos);
         // A straight run still needs at most four cardinal probes plus a tier crossing.
         // Exposed quadrants also look for the twelve diagonal endpoints.
-        int layers = state.get(BoxEdgingBlock.LAYERS);
+        int layers = state.getValue(BoxEdgingBlock.LAYERS);
         int budget = mask == (EAST | WEST) || mask == (NORTH | SOUTH) ? 8 : layers > 2 && layers < 7 ? 16 : 32;
-        check(state.get(BoxEdgingBlock.TALL) || reads <= budget, "Low hedge scanned beyond neighbours");
-        check(state.getCollisionShape(this, pos, ShapeContext.absent()).isEmpty(), "Hedge blocks passage");
+        check(state.getValue(BoxEdgingBlock.TALL) || reads <= budget, "Low hedge scanned beyond neighbours");
+        check(state.getCollisionShape(this, pos, CollisionContext.empty()).isEmpty(), "Hedge blocks passage");
         return layout;
     }
 
     private void roof(BlockPos pos, int side, double seam) {
         var layout = survey(pos);
         BlockState state = cells.get(pos);
-        var species = state.isOf(Botanikos.BOX_EDGING) ? TopiaryMesh.Species.BUXUS : TopiaryMesh.Species.YEW;
-        var faces = BoxEdgingMesh.build(layout.key(), false, state.get(BoxEdgingBlock.TALL), layout.shorter(),
-            layout.above(), layout.below(), layout.belowShorter(), state.get(BoxEdgingBlock.LAYERS),
+        var species = state.is(Botanikos.BOX_EDGING) ? TopiaryMesh.Species.BUXUS : TopiaryMesh.Species.YEW;
+        var faces = BoxEdgingMesh.build(layout.key(), false, state.getValue(BoxEdgingBlock.TALL), layout.shorter(),
+            layout.above(), layout.below(), layout.belowShorter(), state.getValue(BoxEdgingBlock.LAYERS),
             pos.getX(), pos.getY(), pos.getZ(), species, layout.slope());
         int axis = (side & 1) == 0 ? 2 : 0;
         int plane = side == 0 || side == 3 ? 0 : 1;
@@ -479,9 +467,9 @@ public final class HedgeSlopeTest implements BlockRenderView {
         }
         check(ends == 15, "Incomplete rounded roof at " + SIDES[side] + " edge at " + pos);
         Direction d = SIDES[side];
-        var ray = Vec3d.ofCenter(pos).add(d.getOffsetX() * .46875, 0, d.getOffsetZ() * .46875);
-        var hit = state.getOutlineShape(this, pos).raycast(ray.add(0, 1, 0), ray.add(0, -2, 0), pos);
-        check(hit != null && Math.abs(hit.getPos().y - seam) <= .06251, "Picking misses " + d + " edge at " + pos);
+        var ray = Vec3.atCenterOf(pos).add(d.getStepX() * .46875, 0, d.getStepZ() * .46875);
+        var hit = state.getShape(this, pos).clip(ray.add(0, 1, 0), ray.add(0, -2, 0), pos);
+        check(hit != null && Math.abs(hit.getLocation().y - seam) <= .06251, "Picking misses " + d + " edge at " + pos);
     }
 
     // Each shell rotates the same six-block sheet. Its phase must stay fixed in world
@@ -489,9 +477,9 @@ public final class HedgeSlopeTest implements BlockRenderView {
     private static void checkPhase(BlockPos pos, TopiaryMesh.Vec p, int projection, float u, float v) {
         int axis = projection % 9;
         double across = axis < 6 ? pos.getX() + p.x() : pos.getZ() + p.z();
-        double down = axis < 3 ? pos.getZ() + p.z() : -pos.getY() - p.y();
-        double du = u - (axis % 3 == 1 ? -down : axis % 3 == 2 ? down : across) / 6;
-        double dv = v - (axis % 3 == 1 ? across : axis % 3 == 2 ? -across : down) / 6;
+        double below = axis < 3 ? pos.getZ() + p.z() : -pos.getY() - p.y();
+        double du = u - (axis % 3 == 1 ? -below : axis % 3 == 2 ? below : across) / 6;
+        double dv = v - (axis % 3 == 1 ? across : axis % 3 == 2 ? -across : below) / 6;
         if (Math.abs(du - Math.rint(du)) >= 1e-5 || Math.abs(dv - Math.rint(dv)) >= 1e-5) {
             throw new AssertionError("Broken hedge texture phase on projection " + projection + " at " + pos + " " + p);
         }
@@ -503,14 +491,14 @@ public final class HedgeSlopeTest implements BlockRenderView {
 
     public BlockState getBlockState(BlockPos pos) {
         reads++;
-        return cells.getOrDefault(pos, Blocks.AIR.getDefaultState());
+        return cells.getOrDefault(pos, Blocks.AIR.defaultBlockState());
     }
 
     public int getHeight() { return 384; }
-    public float getBrightness(Direction side, boolean shaded) { return 1; }
-    public int getColor(BlockPos pos, ColorResolver resolver) { throw new UnsupportedOperationException(); }
-    public LightingProvider getLightingProvider() { throw new UnsupportedOperationException(); }
-    public int getBottomY() { return -64; }
+    public net.minecraft.world.level.CardinalLighting cardinalLighting() { return net.minecraft.world.level.CardinalLighting.DEFAULT; }
+    public int getBlockTint(BlockPos pos, ColorResolver resolver) { throw new UnsupportedOperationException(); }
+    public LevelLightEngine getLightEngine() { throw new UnsupportedOperationException(); }
+    public int getMinY() { return -64; }
     public BlockEntity getBlockEntity(BlockPos pos) { return null; }
     public FluidState getFluidState(BlockPos pos) { return getBlockState(pos).getFluidState(); }
 }

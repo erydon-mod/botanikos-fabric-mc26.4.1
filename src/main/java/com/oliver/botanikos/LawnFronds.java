@@ -1,16 +1,13 @@
 package com.oliver.botanikos;
 
 import java.util.Random;
-import net.fabricmc.fabric.api.renderer.v1.Renderer;
-import net.fabricmc.fabric.api.renderer.v1.material.BlendMode;
-import net.fabricmc.fabric.api.renderer.v1.material.RenderMaterial;
-import net.fabricmc.fabric.api.renderer.v1.mesh.Mesh;
-import net.fabricmc.fabric.api.renderer.v1.mesh.MeshBuilder;
-import net.fabricmc.fabric.api.renderer.v1.mesh.QuadEmitter;
-import net.fabricmc.fabric.api.util.TriState;
-import net.minecraft.client.texture.Sprite;
-import net.minecraft.util.math.Direction;
-import net.minecraft.util.math.MathHelper;
+import net.fabricmc.fabric.api.client.renderer.v1.Renderer;
+import net.fabricmc.fabric.api.client.renderer.v1.mesh.Mesh;
+import net.fabricmc.fabric.api.client.renderer.v1.mesh.MutableMesh;
+import net.fabricmc.fabric.api.client.renderer.v1.mesh.QuadEmitter;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.core.Direction;
+import net.minecraft.util.Mth;
 
 final class LawnFronds {
     private static final int SLOTS_PER_AXIS = 4;
@@ -31,18 +28,14 @@ final class LawnFronds {
 
     private static final Root[][] ROOTS = scatterRoots();
 
-    static Mesh[] bake(Renderer renderer, Sprite sprite, Direction facing) {
+    static Mesh[] bake(Renderer renderer, TextureAtlasSprite sprite, Direction facing) {
         Root[][] roots = ROOTS;
         Mesh[] tiles = new Mesh[roots.length];
-        RenderMaterial material = renderer.materialFinder()
-            .blendMode(BlendMode.CUTOUT)
-            .ambientOcclusion(TriState.FALSE)
-            .find();
         for (int tile = 0; tile < tiles.length; tile++) {
-            MeshBuilder mesh = renderer.meshBuilder();
+            MutableMesh mesh = renderer.mutableMesh();
             Random random = new Random(0xB074A1C05L + tile * 0x9E3779B9L);
-            bakeTile(mesh.getEmitter(), sprite, material, tile, random, roots[tile], facing);
-            tiles[tile] = mesh.build();
+            bakeTile(mesh.emitter(), sprite, tile, random, roots[tile], facing);
+            tiles[tile] = mesh.immutableCopy();
         }
         return tiles;
     }
@@ -86,9 +79,9 @@ final class LawnFronds {
 
     private static float rootSpacing(Root[][] roots, int tile, float x, float z) {
         float nearest = SPACING_RADIUS * SPACING_RADIUS;
-        for (int dz = MathHelper.floor(z - SPACING_RADIUS); dz <= MathHelper.floor(z + SPACING_RADIUS); dz++) {
+        for (int dz = Mth.floor(z - SPACING_RADIUS); dz <= Mth.floor(z + SPACING_RADIUS); dz++) {
             int row = Math.floorMod(tile / TILES + dz, TILES) * TILES;
-            for (int dx = MathHelper.floor(x - SPACING_RADIUS); dx <= MathHelper.floor(x + SPACING_RADIUS); dx++) {
+            for (int dx = Mth.floor(x - SPACING_RADIUS); dx <= Mth.floor(x + SPACING_RADIUS); dx++) {
                 for (Root other : roots[row + Math.floorMod(tile % TILES + dx, TILES)]) {
                     if (other == null) {
                         break;
@@ -102,7 +95,7 @@ final class LawnFronds {
         return nearest;
     }
 
-    private static void bakeTile(QuadEmitter emitter, Sprite sprite, RenderMaterial material, int tile, Random random,
+    private static void bakeTile(QuadEmitter emitter, TextureAtlasSprite sprite, int tile, Random random,
                                  Root[] roots, Direction facing) {
         int[] slots = new int[SLOT_COUNT];
         for (int slot = 0; slot < slots.length; slot++) {
@@ -114,23 +107,23 @@ final class LawnFronds {
         int firstPitch = random.nextInt(LEAN_PER_HEIGHT.length);
         for (int root = 0; root < roots.length; root++) {
             float angle = (random.nextFloat() - 0.5f) * 0.87f;
-            float dx = MathHelper.cos(angle);
-            float dz = MathHelper.sin(angle);
+            float dx = Mth.cos(angle);
+            float dz = Mth.sin(angle);
             float halfWidth = 0.039f + 0.022f * random.nextFloat();
             float height = (1.55f + 0.45f * random.nextFloat()) / 16.0f;
             float lean = height * LEAN_PER_HEIGHT[(firstPitch + root) % LEAN_PER_HEIGHT.length];
             int slot = root < SLOT_COUNT ? slots[root] : random.nextInt(SLOT_COUNT);
             Root position = roots[root];
-            emitCard(emitter, sprite, material, facing, tile, slot, position.x, position.z, dx, dz, halfWidth, height, lean);
+            emitCard(emitter, sprite, facing, tile, slot, position.x, position.z, dx, dz, halfWidth, height, lean);
             if (random.nextFloat() < 0.27f) {
                 int crossedSlot = (slot + 5) % SLOT_COUNT;
-                emitCard(emitter, sprite, material, facing, tile, crossedSlot, position.x, position.z, -dz, dx,
+                emitCard(emitter, sprite, facing, tile, crossedSlot, position.x, position.z, -dz, dx,
                     halfWidth * 0.78f, height * 0.9f, lean * 0.9f);
             }
         }
     }
 
-    private static void emitCard(QuadEmitter emitter, Sprite sprite, RenderMaterial material, Direction facing, int tile, int slot,
+    private static void emitCard(QuadEmitter emitter, TextureAtlasSprite sprite, Direction facing, int tile, int slot,
                                  float x, float z, float dx, float dz, float halfWidth, float height, float lean) {
         // The root owns the whole blade, including the portion leaning over a tile edge.
         float sideX = dx * halfWidth;
@@ -139,10 +132,10 @@ final class LawnFronds {
         int atlasX = tile % LawnSurfaceModel.TILE_COUNT * SLOTS_PER_AXIS + slot % SLOTS_PER_AXIS;
         int atlasZ = tile / LawnSurfaceModel.TILE_COUNT * SLOTS_PER_AXIS + slot / SLOTS_PER_AXIS;
         // Sample inside each cutout so adjacent slots cannot bleed into card edges.
-        float u0 = MathHelper.lerp((atlasX + 0.03125f) / ATLAS_SLOTS, sprite.getMinU(), sprite.getMaxU());
-        float u1 = MathHelper.lerp((atlasX + 0.96875f) / ATLAS_SLOTS, sprite.getMinU(), sprite.getMaxU());
-        float v0 = MathHelper.lerp((atlasZ + 0.03125f) / ATLAS_SLOTS, sprite.getMinV(), sprite.getMaxV());
-        float v1 = MathHelper.lerp((atlasZ + 0.96875f) / ATLAS_SLOTS, sprite.getMinV(), sprite.getMaxV());
+        float u0 = Mth.lerp((atlasX + 0.03125f) / ATLAS_SLOTS, sprite.getU0(), sprite.getU1());
+        float u1 = Mth.lerp((atlasX + 0.96875f) / ATLAS_SLOTS, sprite.getU0(), sprite.getU1());
+        float v0 = Mth.lerp((atlasZ + 0.03125f) / ATLAS_SLOTS, sprite.getV0(), sprite.getV1());
+        float v1 = Mth.lerp((atlasZ + 0.96875f) / ATLAS_SLOTS, sprite.getV0(), sprite.getV1());
 
         float x0 = x - sideX;
         float x1 = x + sideX;
@@ -152,7 +145,7 @@ final class LawnFronds {
         float nx = -dz * height;
         float ny = dx * lean;
         float nz = dx * height;
-        float normalScale = 1.0f / MathHelper.sqrt(nx * nx + ny * ny + nz * nz);
+        float normalScale = 1.0f / Mth.sqrt(nx * nx + ny * ny + nz * nz);
         nx *= normalScale;
         ny *= normalScale;
         nz *= normalScale;
@@ -169,18 +162,18 @@ final class LawnFronds {
         float turnedX = turnX(facing, nx, nz, 0);
         nz = turnZ(facing, nx, nz, 0);
         nx = turnedX;
-        emitter.pos(0, rootX0, 1, rootZ0).uv(0, u0, v1)
+        GardenModel.foliage(emitter, sprite).pos(0, rootX0, 1, rootZ0).uv(0, u0, v1)
             .pos(1, rootX1, 1, rootZ1).uv(1, u1, v1)
             .pos(2, tipX1, 1 + height, tipZ1).uv(2, u1, v0)
             .pos(3, tipX0, 1 + height, tipZ0).uv(3, u0, v0)
             .normal(0, nx, ny, nz).normal(1, nx, ny, nz).normal(2, nx, ny, nz).normal(3, nx, ny, nz)
-            .cullFace(Direction.UP).material(material).colorIndex(2).color(-1, -1, -1, -1).emit();
-        emitter.pos(0, rootX1, 1, rootZ1).uv(0, u1, v1)
+            .cullFace(Direction.UP).tintIndex(2).color(-1, -1, -1, -1).emit();
+        GardenModel.foliage(emitter, sprite).pos(0, rootX1, 1, rootZ1).uv(0, u1, v1)
             .pos(1, rootX0, 1, rootZ0).uv(1, u0, v1)
             .pos(2, tipX0, 1 + height, tipZ0).uv(2, u0, v0)
             .pos(3, tipX1, 1 + height, tipZ1).uv(3, u1, v0)
             .normal(0, -nx, -ny, -nz).normal(1, -nx, -ny, -nz).normal(2, -nx, -ny, -nz).normal(3, -nx, -ny, -nz)
-            .cullFace(Direction.UP).material(material).colorIndex(2).color(-1, -1, -1, -1).emit();
+            .cullFace(Direction.UP).tintIndex(2).color(-1, -1, -1, -1).emit();
     }
 
     private static float turnX(Direction facing, float x, float z, float span) {

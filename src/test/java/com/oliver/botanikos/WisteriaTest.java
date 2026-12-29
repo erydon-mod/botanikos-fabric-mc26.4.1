@@ -11,26 +11,23 @@ import java.util.IntSummaryStatistics;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import net.fabricmc.fabric.api.renderer.v1.RendererAccess;
-import net.fabricmc.fabric.api.renderer.v1.mesh.Mesh;
-import net.fabricmc.fabric.impl.client.indigo.renderer.IndigoRenderer;
-import net.minecraft.block.BlockState;
-import net.minecraft.block.Blocks;
-import net.minecraft.block.ShapeContext;
-import net.minecraft.block.entity.BlockEntity;
-import net.minecraft.client.resource.metadata.AnimationResourceMetadata;
-import net.minecraft.client.texture.NativeImage;
-import net.minecraft.client.texture.Sprite;
-import net.minecraft.client.texture.SpriteContents;
-import net.minecraft.client.texture.SpriteDimensions;
-import net.minecraft.fluid.FluidState;
-import net.minecraft.registry.Registries;
-import net.minecraft.state.property.Properties;
-import net.minecraft.util.Identifier;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.Direction;
-import net.minecraft.util.math.Vec3d;
-import net.minecraft.world.BlockView;
+import net.fabricmc.fabric.api.client.renderer.v1.mesh.Mesh;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import com.mojang.blaze3d.platform.NativeImage;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.client.renderer.texture.SpriteContents;
+import net.minecraft.client.resources.metadata.animation.FrameSize;
+import net.minecraft.world.level.material.FluidState;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.resources.Identifier;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.level.BlockGetter;
 
 import static com.oliver.botanikos.WisteriaMesh.BARK;
 import static com.oliver.botanikos.WisteriaMesh.DOWN;
@@ -41,7 +38,7 @@ import static com.oliver.botanikos.WisteriaMesh.SPRAY;
 import static com.oliver.botanikos.WisteriaMesh.UP;
 
 public final class WisteriaTest {
-    private static final BlockPos ORIGIN = BlockPos.ORIGIN;
+    private static final BlockPos ZERO = BlockPos.ZERO;
     private static final int NORTH = 1, EAST = 2, SOUTH = 4, WEST = 8;
 
     public static void main(String[] args) {
@@ -123,13 +120,12 @@ public final class WisteriaTest {
     }
 
     private static void checkCache() {
-        RendererAccess.INSTANCE.registerRenderer(IndigoRenderer.INSTANCE);
-        var id = new Identifier("botanikos", "wisteria_test");
-        try (var contents = new SpriteContents(id, new SpriteDimensions(64, 64),
-                new NativeImage(64, 64, false), AnimationResourceMetadata.EMPTY)) {
-            Sprite sprite = new Sprite(id, contents, 1024, 1024, 256, 256) {};
-            Sprite purple = new Sprite(id, contents, 1024, 1024, 384, 256) {};
-            Sprite white = new Sprite(id, contents, 1024, 1024, 512, 256) {};
+        var id = Identifier.fromNamespaceAndPath("botanikos", "wisteria_test");
+        try (var contents = new SpriteContents(id, new FrameSize(64, 64),
+                new NativeImage(64, 64, false))) {
+            TextureAtlasSprite sprite = new TextureAtlasSprite(id, contents, 1024, 1024, 256, 256, 0) {};
+            TextureAtlasSprite purple = new TextureAtlasSprite(id, contents, 1024, 1024, 384, 256, 0) {};
+            TextureAtlasSprite white = new TextureAtlasSprite(id, contents, 1024, 1024, 512, 256, 0) {};
             var atlas = new WisteriaModels.Atlas(Map.of(BARK, sprite, LEAVES, sprite, SPRAY, sprite,
                 FLOWERS, purple, WisteriaMesh.WHITE_FLOWERS, white));
             int span = EAST | WEST;
@@ -164,10 +160,10 @@ public final class WisteriaTest {
         }
     }
 
-    private static int countSprite(Mesh mesh, Sprite sprite) {
+    private static int countSprite(Mesh mesh, TextureAtlasSprite sprite) {
         int[] count = {0};
         mesh.forEach(quad -> {
-            if (quad.u(0) >= sprite.getMinU() && quad.u(0) <= sprite.getMaxU()) count[0]++;
+            if (quad.u(0) >= sprite.getU0() && quad.u(0) <= sprite.getU1()) count[0]++;
         });
         return count[0];
     }
@@ -181,92 +177,92 @@ public final class WisteriaTest {
     }
 
     private static void checkGrowth() {
-        BlockState auto = Botanikos.WISTERIA.getDefaultState();
-        BlockState white = Botanikos.WHITE_WISTERIA.getDefaultState();
+        BlockState auto = Botanikos.WISTERIA.defaultBlockState();
+        BlockState white = Botanikos.WHITE_WISTERIA.defaultBlockState();
         for (BlockState state : List.of(auto, white)) {
-            var id = new Identifier("botanikos", state == auto ? "wisteria_lilac" : "wisteria_white");
-            check(Registries.BLOCK.get(id) == state.getBlock() && Registries.ITEM.get(id) == state.getBlock().asItem(),
+            var id = Identifier.fromNamespaceAndPath("botanikos", state == auto ? "wisteria_lilac" : "wisteria_white");
+            check(BuiltInRegistries.BLOCK.getValue(id) == state.getBlock() && BuiltInRegistries.ITEM.getValue(id) == state.getBlock().asItem(),
                 "Block and item registration for " + id);
-            check(state.get(WisteriaBlock.GROWTH) == Growth.AUTO, "Wisteria must start in automatic mode");
-            check(state.getBlock().getStateManager().getStates().size() == 3, "Unexpected saved connection states");
+            check(state.getValue(WisteriaBlock.GROWTH) == Growth.AUTO, "Wisteria must start in automatic mode");
+            check(state.getBlock().getStateDefinition().getPossibleStates().size() == 3, "Unexpected saved connection states");
             Plot mixed = new Plot();
-            for (Direction d : Direction.values()) mixed.cells.put(ORIGIN.offset(d), state == auto ? white : auto);
+            for (Direction d : Direction.values()) mixed.cells.put(ZERO.relative(d), state == auto ? white : auto);
             mixed.verify(state, SIDES | UP | DOWN, 0, true);
         }
         BlockState stem = auto.cycle(WisteriaBlock.GROWTH);
         BlockState canopy = stem.cycle(WisteriaBlock.GROWTH);
-        check(stem.get(WisteriaBlock.GROWTH) == Growth.STEM && canopy.get(WisteriaBlock.GROWTH) == Growth.CANOPY
+        check(stem.getValue(WisteriaBlock.GROWTH) == Growth.STEM && canopy.getValue(WisteriaBlock.GROWTH) == Growth.CANOPY
             && canopy.cycle(WisteriaBlock.GROWTH) == auto, "Training cycle");
 
         Plot plot = new Plot();
-        plot.cells.put(ORIGIN.down(), Blocks.STONE.getDefaultState());
+        plot.cells.put(ZERO.below(), Blocks.STONE.defaultBlockState());
         plot.verify(auto, 0, DOWN, true);
-        plot.cells.put(ORIGIN.up(), auto);
+        plot.cells.put(ZERO.above(), auto);
         plot.verify(auto, UP, DOWN, false);
         plot.verify(canopy, UP, DOWN, true);
-        plot.cells.put(ORIGIN.east(), stem);
+        plot.cells.put(ZERO.east(), stem);
         plot.verify(auto, UP | EAST, DOWN, true);
         plot.verify(stem, UP | EAST, DOWN, false);
-        plot.cells.put(ORIGIN.east(), Blocks.STONE.getDefaultState());
-        plot.verify(auto, ORIGIN, new Layout(UP, DOWN | EAST, false, EAST, 0, 8));
-        plot.cells.remove(ORIGIN.up());
-        plot.cells.put(ORIGIN.down(), canopy);
-        plot.verify(auto, ORIGIN, new Layout(DOWN, EAST, true, 0, EAST, 8));
-        plot.verify(stem, ORIGIN, new Layout(DOWN, EAST, false, 0, EAST, 8));
+        plot.cells.put(ZERO.east(), Blocks.STONE.defaultBlockState());
+        plot.verify(auto, ZERO, new Layout(UP, DOWN | EAST, false, EAST, 0, 8));
+        plot.cells.remove(ZERO.above());
+        plot.cells.put(ZERO.below(), canopy);
+        plot.verify(auto, ZERO, new Layout(DOWN, EAST, true, 0, EAST, 8));
+        plot.verify(stem, ZERO, new Layout(DOWN, EAST, false, 0, EAST, 8));
     }
 
     private static void checkTiers() {
-        var lilac = Botanikos.WISTERIA.getDefaultState();
-        var white = Botanikos.WHITE_WISTERIA.getDefaultState();
-        var stem = white.with(WisteriaBlock.GROWTH, Growth.STEM);
-        var trained = lilac.with(WisteriaBlock.GROWTH, Growth.CANOPY);
+        var lilac = Botanikos.WISTERIA.defaultBlockState();
+        var white = Botanikos.WHITE_WISTERIA.defaultBlockState();
+        var stem = white.setValue(WisteriaBlock.GROWTH, Growth.STEM);
+        var trained = lilac.setValue(WisteriaBlock.GROWTH, Growth.CANOPY);
         Plot rows = new Plot();
-        rows.cells.put(ORIGIN.east(), white);
-        rows.cells.put(ORIGIN.west(), lilac);
-        rows.cells.put(ORIGIN.up(), white);
-        rows.cells.put(ORIGIN.down(), lilac);
+        rows.cells.put(ZERO.east(), white);
+        rows.cells.put(ZERO.west(), lilac);
+        rows.cells.put(ZERO.above(), white);
+        rows.cells.put(ZERO.below(), lilac);
         int links = EAST | WEST | UP | DOWN;
         // A perpendicular run crossing overhead or a stem below does not make a parallel row.
-        rows.cells.put(ORIGIN.up().north(), white);
+        rows.cells.put(ZERO.above().north(), white);
         rows.verify(lilac, links, 0, true);
-        rows.cells.put(ORIGIN.up().west(), lilac);
-        rows.verify(lilac, ORIGIN, new Layout(links, 0, true, 0, 0, 8, UP));
-        rows.cells.put(ORIGIN.down().east(), white);
-        rows.verify(lilac, ORIGIN, tier(EAST | WEST, UP | DOWN));
-        rows.cells.put(ORIGIN.up().east(), white);
-        rows.cells.put(ORIGIN.down().west(), lilac);
-        check(rows.verify(lilac, ORIGIN, tier(EAST | WEST, UP | DOWN)) == 8, "Continue only to the first matching arm");
-        rows.cells.put(ORIGIN.up(), stem);
-        rows.verify(lilac, ORIGIN, new Layout(links, 0, true, 0, 0, 8, DOWN));
+        rows.cells.put(ZERO.above().west(), lilac);
+        rows.verify(lilac, ZERO, new Layout(links, 0, true, 0, 0, 8, UP));
+        rows.cells.put(ZERO.below().east(), white);
+        rows.verify(lilac, ZERO, tier(EAST | WEST, UP | DOWN));
+        rows.cells.put(ZERO.above().east(), white);
+        rows.cells.put(ZERO.below().west(), lilac);
+        check(rows.verify(lilac, ZERO, tier(EAST | WEST, UP | DOWN)) == 8, "Continue only to the first matching arm");
+        rows.cells.put(ZERO.above(), stem);
+        rows.verify(lilac, ZERO, new Layout(links, 0, true, 0, 0, 8, DOWN));
         rows.verify(stem, links, 0, false);
 
         Plot column = new Plot();
-        column.cells.put(ORIGIN.down(), white.with(WisteriaBlock.GROWTH, Growth.CANOPY));
+        column.cells.put(ZERO.below(), white.setValue(WisteriaBlock.GROWTH, Growth.CANOPY));
         column.verify(lilac, DOWN, 0, true);
-        column.verify(trained, ORIGIN, tier(0, DOWN));
+        column.verify(trained, ZERO, tier(0, DOWN));
     }
 
     private static void checkWallEnds() {
-        BlockState lower = Botanikos.WHITE_WISTERIA.getDefaultState();
-        BlockState upper = Botanikos.WISTERIA.getDefaultState();
+        BlockState lower = Botanikos.WHITE_WISTERIA.defaultBlockState();
+        BlockState upper = Botanikos.WISTERIA.defaultBlockState();
         Direction[] directions = {Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST};
         for (int i = 0; i < directions.length; i++) {
             int wall = 1 << i;
-            BlockPos support = ORIGIN.offset(directions[i]);
+            BlockPos support = ZERO.relative(directions[i]);
             Plot plot = new Plot();
-            plot.cells.put(ORIGIN, lower);
-            plot.cells.put(ORIGIN.up(), upper);
-            plot.cells.put(ORIGIN.down(), Blocks.STONE.getDefaultState());
+            plot.cells.put(ZERO, lower);
+            plot.cells.put(ZERO.above(), upper);
+            plot.cells.put(ZERO.below(), Blocks.STONE.defaultBlockState());
             // Each side of a change in support must choose the very same stem anchor.
             for (int ends = 1; ends <= 3; ends++) {
                 int low = (ends & 1) == 0 ? 0 : wall;
                 int high = (ends & 2) == 0 ? 0 : wall;
-                plot.cells.put(support, (low == 0 ? Blocks.AIR : Blocks.STONE).getDefaultState());
-                plot.cells.put(support.up(), (high == 0 ? Blocks.AIR : Blocks.STONE).getDefaultState());
+                plot.cells.put(support, (low == 0 ? Blocks.AIR : Blocks.STONE).defaultBlockState());
+                plot.cells.put(support.above(), (high == 0 ? Blocks.AIR : Blocks.STONE).defaultBlockState());
                 var bottom = new Layout(UP, DOWN | low, false, low, low & high, 8);
                 var top = new Layout(DOWN, high, true, low & high, high, 8);
-                plot.verify(lower, ORIGIN, bottom);
-                plot.verify(upper, ORIGIN.up(), top);
+                plot.verify(lower, ZERO, bottom);
+                plot.verify(upper, ZERO.above(), top);
                 var stalk = build(bottom, 3);
                 checkJoin(stalk, build(top, 9), 1, BARK, 10);
                 Vec anchor = new Vec(.5f, 1, .5f).plus(WisteriaMesh.wallOffset(low & high));
@@ -279,14 +275,14 @@ public final class WisteriaTest {
     }
 
     private static void checkLayers() {
-        BlockState stem = Botanikos.WISTERIA.getDefaultState().with(WisteriaBlock.GROWTH, Growth.STEM);
+        BlockState stem = Botanikos.WISTERIA.defaultBlockState().setValue(WisteriaBlock.GROWTH, Growth.STEM);
         Plot plot = new Plot();
-        plot.cells.put(ORIGIN.up(), Botanikos.WHITE_WISTERIA.getDefaultState());
-        plot.cells.put(ORIGIN.north(), Blocks.STONE.getDefaultState());
+        plot.cells.put(ZERO.above(), Botanikos.WHITE_WISTERIA.defaultBlockState());
+        plot.cells.put(ZERO.north(), Blocks.STONE.defaultBlockState());
         for (int layers = 1; layers <= 8; layers++) {
-            plot.cells.put(ORIGIN.down(), Botanikos.MOWED_LAWN_LAYER.getDefaultState().with(Properties.LAYERS, layers));
+            plot.cells.put(ZERO.below(), Botanikos.MOWED_LAWN_LAYER.defaultBlockState().setValue(BlockStateProperties.LAYERS, layers));
             var layout = new Layout(UP, NORTH | DOWN, false, NORTH, 0, layers);
-            plot.verify(stem, ORIGIN, layout);
+            plot.verify(stem, ZERO, layout);
             var root = build(layout, 16);
             checkGeometry(root, NORTH | DOWN, layers);
             double foot = root.stream().filter(f -> f.texture().equals(BARK))
@@ -295,8 +291,8 @@ public final class WisteriaTest {
             check(foot == (layers - 8) / 8.0, "Stem fails to meet layer " + layers);
             checkJoin(root, WisteriaMesh.build(DOWN, 0, true, 2), 1, BARK, 10);
         }
-        plot.cells.put(ORIGIN.down(), Blocks.STONE_SLAB.getDefaultState());
-        plot.verify(stem, ORIGIN, new Layout(UP, NORTH | DOWN, false, NORTH, 0, 4));
+        plot.cells.put(ZERO.below(), Blocks.STONE_SLAB.defaultBlockState());
+        plot.verify(stem, ZERO, new Layout(UP, NORTH | DOWN, false, NORTH, 0, 4));
     }
 
     private static void checkRun(String name, int axis, Layout layout) {
@@ -394,12 +390,12 @@ public final class WisteriaTest {
         if (!passed) throw new AssertionError(reason);
     }
 
-    private static final class Plot implements BlockView {
+    private static final class Plot implements BlockGetter {
         final Map<BlockPos, BlockState> cells = new HashMap<>();
         int reads;
 
         void verify(BlockState state, int links, int solid, boolean canopy) {
-            verify(state, ORIGIN, new Layout(links, solid, canopy));
+            verify(state, ZERO, new Layout(links, solid, canopy));
         }
 
         int verify(BlockState state, BlockPos pos, Layout expected) {
@@ -412,48 +408,48 @@ public final class WisteriaTest {
             int armsToCheck = Integer.bitCount(result.links() & SIDES);
             int rows = 0;
             if (result.canopy() && armsToCheck != 0) {
-                for (BlockPos candidate : List.of(pos.up(), pos.down())) {
+                for (BlockPos candidate : List.of(pos.above(), pos.below())) {
                     var neighbour = cells.get(candidate);
                     if (neighbour == null || !(neighbour.getBlock() instanceof WisteriaBlock)) continue;
-                    var other = neighbour.get(WisteriaBlock.GROWTH);
-                    if (other == Growth.STEM || (other == Growth.CANOPY && state.get(WisteriaBlock.GROWTH) == Growth.CANOPY)) continue;
+                    var other = neighbour.getValue(WisteriaBlock.GROWTH);
+                    if (other == Growth.STEM || (other == Growth.CANOPY && state.getValue(WisteriaBlock.GROWTH) == Growth.CANOPY)) continue;
                     rows++;
                 }
             }
             int probes = surveyReads - (6 + walls * vertical);
             check(probes >= rows && probes <= rows * armsToCheck, "Survey reads " + surveyReads + " for " + result);
-            check(state.getCollisionShape(this, pos, ShapeContext.absent()).isEmpty(), "Blocked passage");
+            check(state.getCollisionShape(this, pos, CollisionContext.empty()).isEmpty(), "Blocked passage");
             reads = 0;
-            var shape = state.getOutlineShape(this, pos);
+            var shape = state.getShape(this, pos);
             check(reads == 6 + walls * vertical, "Selection scanned adjoining rows");
-            Vec offset = WisteriaMesh.wallOffset(result.solid());
-            double x = .5 + offset.x(), z = .5 + offset.z();
-            Vec3d fork = new Vec3d(x, .735, z);
-            var top = shape.raycast(new Vec3d(x, 2, z), fork, ORIGIN);
-            var east = shape.raycast(new Vec3d(2, .735, z), fork, ORIGIN);
+            Vec relative = WisteriaMesh.wallOffset(result.solid());
+            double x = .5 + relative.x(), z = .5 + relative.z();
+            Vec3 fork = new Vec3(x, .735, z);
+            var top = shape.clip(new Vec3(x, 2, z), fork, ZERO);
+            var east = shape.clip(new Vec3(2, .735, z), fork, ZERO);
             int arms = result.links() | result.solid();
             double height = (arms & UP) != 0 ? 1 : result.canopy() ? 15.5 / 16 : 14.0 / 16;
-            check(top != null && top.getSide() == Direction.UP && Math.abs(top.getPos().y - height) < .0001, "Top hit");
-            check(east != null && east.getSide() == Direction.EAST && east.getPos().x > x, "Fork hit");
-            if ((arms & EAST) != 0) check(shape.getMax(Direction.Axis.X) == 1, "East arm stops short");
+            check(top != null && top.getDirection() == Direction.UP && Math.abs(top.getLocation().y - height) < .0001, "Top hit");
+            check(east != null && east.getDirection() == Direction.EAST && east.getLocation().x > x, "Fork hit");
+            if ((arms & EAST) != 0) check(shape.max(Direction.Axis.X) == 1, "East arm stops short");
             if (result.layers() != 8) {
-                check(shape.getMin(Direction.Axis.Y) == (result.layers() - 8) / 8.0, "Unselectable roots");
+                check(shape.min(Direction.Axis.Y) == (result.layers() - 8) / 8.0, "Unselectable roots");
             }
             if (!result.canopy() && walls == 1 && (arms & DOWN) != 0) {
-                check(Math.abs(Math.hypot(offset.x(), offset.z()) - .33) < .01, "Wall offset");
-                var centre = new Vec3d(.5, .45, .5);
-                check(shape.raycast(centre, new Vec3d(.5, .55, .5), ORIGIN) == null, "Phantom central stem");
+                check(Math.abs(Math.hypot(relative.x(), relative.z()) - .33) < .01, "Wall offset");
+                var centre = new Vec3(.5, .45, .5);
+                check(shape.clip(centre, new Vec3(.5, .55, .5), ZERO) == null, "Phantom central stem");
             }
             return surveyReads;
         }
 
         public BlockState getBlockState(BlockPos pos) {
             reads++;
-            return cells.getOrDefault(pos, Blocks.AIR.getDefaultState());
+            return cells.getOrDefault(pos, Blocks.AIR.defaultBlockState());
         }
 
         public int getHeight() { return 384; }
-        public int getBottomY() { return -64; }
+        public int getMinY() { return -64; }
         public BlockEntity getBlockEntity(BlockPos pos) { return null; }
         public FluidState getFluidState(BlockPos pos) { return getBlockState(pos).getFluidState(); }
     }

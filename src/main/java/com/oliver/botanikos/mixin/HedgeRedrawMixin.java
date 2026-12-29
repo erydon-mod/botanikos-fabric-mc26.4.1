@@ -1,10 +1,10 @@
 package com.oliver.botanikos.mixin;
 
 import com.oliver.botanikos.Botanikos;
-import net.minecraft.block.BlockState;
-import net.minecraft.client.render.WorldRenderer;
-import net.minecraft.client.world.ClientWorld;
-import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.client.renderer.extract.LevelExtractor;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -13,17 +13,17 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-@Mixin(ClientWorld.class)
+@Mixin(ClientLevel.class)
 abstract class HedgeRedrawMixin {
-    @Shadow @Final private WorldRenderer worldRenderer;
+    @Shadow @Final private LevelExtractor levelExtractor;
 
-    @Inject(method = "scheduleBlockRerenderIfNeeded", at = @At("TAIL"))
+    @Inject(method = "setBlocksDirty", at = @At("TAIL"))
     private void botanikos$refreshHedges(BlockPos pos, BlockState before, BlockState after, CallbackInfo ci) {
         if (before == after || !(Botanikos.isHedge(before.getBlock()) || Botanikos.isHedge(after.getBlock()))) return;
         int x = pos.getX(), y = pos.getY(), z = pos.getZ();
         // Vanilla covers a one-block margin on placement and removal. A height or layer
         // change can share the same multipart model, so vanilla may skip that margin too.
-        boolean sameBlock = before.isOf(after.getBlock());
+        boolean sameBlock = before.is(after.getBlock());
         if (!sameBlock && !botanikos$extraSection(x) && !botanikos$extraSection(y) && !botanikos$extraSection(z)) return;
 
         // Shallow diagonals can cross a section two cells away. Stacked inclines can
@@ -34,7 +34,7 @@ abstract class HedgeRedrawMixin {
                     if (sameBlock || cx < (x - 1) >> 4 || cx > (x + 1) >> 4
                         || cy < (y - 1) >> 4 || cy > (y + 1) >> 4
                         || cz < (z - 1) >> 4 || cz > (z + 1) >> 4) {
-                        worldRenderer.scheduleBlockRender(cx, cy, cz);
+                        levelExtractor.setSectionDirty(cx, cy, cz);
                     }
                 }
             }

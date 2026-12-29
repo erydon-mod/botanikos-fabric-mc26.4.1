@@ -1,5 +1,10 @@
 # Unreleased
 
+## 1.0.17 — Fabric 26.4.1
+
+- Added Minecraft 26.4.1 support for garden plants and lawns. Use Java 25 and Fabric API for 26.4.1.
+- Garden models now emit cached meshes with the new Fabric renderer, including inventory plants.
+
 ## Added
 
 - The [Axiom mowing brush](tools/axiom/README.md) can now mow a checkerboard with the grass leaning in four directions. Choose the square size and starting corner, or switch off **Four directions** for a two-direction pattern. Load the updated script in Axiom to use it with your existing Botanikos installation.

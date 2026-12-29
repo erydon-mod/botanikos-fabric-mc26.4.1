@@ -1,107 +1,106 @@
 package com.oliver.botanikos;
 
-import net.minecraft.block.Block;
-import net.minecraft.block.BlockState;
-import net.minecraft.block.ShapeContext;
-import net.minecraft.block.Waterloggable;
-import net.minecraft.entity.ai.pathing.NavigationType;
-import net.minecraft.fluid.FluidState;
-import net.minecraft.fluid.Fluids;
-import net.minecraft.item.ItemPlacementContext;
-import net.minecraft.state.StateManager;
-import net.minecraft.state.property.BooleanProperty;
-import net.minecraft.state.property.IntProperty;
-import net.minecraft.state.property.Properties;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.Direction;
-import net.minecraft.util.shape.VoxelShape;
-import net.minecraft.world.BlockView;
-import net.minecraft.world.WorldAccess;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.level.block.SimpleWaterloggedBlock;
+import net.minecraft.world.level.pathfinder.PathComputationType;
+import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.level.material.Fluids;
+import net.minecraft.world.item.context.BlockPlaceContext;
+import net.minecraft.world.level.block.state.StateDefinition;
+import net.minecraft.world.level.block.state.properties.BooleanProperty;
+import net.minecraft.world.level.block.state.properties.IntegerProperty;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.phys.shapes.VoxelShape;
+import net.minecraft.world.level.BlockGetter;
 
-public final class MowedLawnLayerBlock extends MowedLawnBlock implements Waterloggable {
-    public static final IntProperty LAYERS = Properties.LAYERS;
-    private static final BooleanProperty WATERLOGGED = Properties.WATERLOGGED;
+public final class MowedLawnLayerBlock extends MowedLawnBlock implements SimpleWaterloggedBlock {
+    public static final IntegerProperty LAYERS = BlockStateProperties.LAYERS;
+    private static final BooleanProperty WATERLOGGED = BlockStateProperties.WATERLOGGED;
     private static final int MAX_LAYERS = 8;
     private static final VoxelShape[] SHAPES = new VoxelShape[MAX_LAYERS];
     // A full Conquest layer leaves clearance beneath its bottom two model pixels.
-    private static final VoxelShape FULL_COLLISION = createCuboidShape(0, 2, 0, 16, 16, 16);
+    private static final VoxelShape FULL_COLLISION = box(0, 2, 0, 16, 16, 16);
 
     static {
         for (int layer = 0; layer < MAX_LAYERS; layer++) {
-            SHAPES[layer] = createCuboidShape(0, 0, 0, 16, (layer + 1) * 2, 16);
+            SHAPES[layer] = box(0, 0, 0, 16, (layer + 1) * 2, 16);
         }
     }
 
-    public MowedLawnLayerBlock(Settings settings) {
-        super(settings);
-        setDefaultState(getDefaultState().with(LAYERS, 1).with(WATERLOGGED, false));
+    public MowedLawnLayerBlock(Properties properties) {
+        super(properties);
+        registerDefaultState(defaultBlockState().setValue(LAYERS, 1).setValue(WATERLOGGED, false));
     }
 
     @Override
-    protected void appendProperties(StateManager.Builder<Block, BlockState> builder) {
-        super.appendProperties(builder);
+    protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
+        super.createBlockStateDefinition(builder);
         builder.add(LAYERS, WATERLOGGED);
     }
 
     @Override
-    public boolean canReplace(BlockState state, ItemPlacementContext context) {
-        return context.getStack().isOf(asItem()) && context.getSide() == Direction.UP
-            && state.get(LAYERS) < MAX_LAYERS;
+    public boolean canBeReplaced(BlockState state, BlockPlaceContext context) {
+        return context.getItemInHand().is(asItem()) && context.getClickedFace() == Direction.UP
+            && state.getValue(LAYERS) < MAX_LAYERS;
     }
 
     @Override
-    public BlockState getPlacementState(ItemPlacementContext context) {
-        BlockPos pos = context.getBlockPos();
-        BlockState existing = context.getWorld().getBlockState(pos);
-        if (existing.isOf(this)) {
-            int layers = existing.get(LAYERS);
-            return layers < MAX_LAYERS ? existing.with(LAYERS, layers + 1) : null;
+    public BlockState getStateForPlacement(BlockPlaceContext context) {
+        BlockPos pos = context.getClickedPos();
+        BlockState existing = context.getLevel().getBlockState(pos);
+        if (existing.is(this)) {
+            int layers = existing.getValue(LAYERS);
+            return layers < MAX_LAYERS ? existing.setValue(LAYERS, layers + 1) : null;
         }
-        return super.getPlacementState(context).with(WATERLOGGED, context.getWorld().getFluidState(pos).isOf(Fluids.WATER));
+        return super.getStateForPlacement(context).setValue(WATERLOGGED, context.getLevel().getFluidState(pos).is(Fluids.WATER));
     }
 
     @Override
-    public VoxelShape getOutlineShape(BlockState state, BlockView world, BlockPos pos, ShapeContext context) {
-        return SHAPES[state.get(LAYERS) - 1];
+    public VoxelShape getShape(BlockState state, BlockGetter world, BlockPos pos, CollisionContext context) {
+        return SHAPES[state.getValue(LAYERS) - 1];
     }
 
     @Override
-    public VoxelShape getCullingShape(BlockState state, BlockView world, BlockPos pos) {
-        return SHAPES[state.get(LAYERS) - 1];
+    public VoxelShape getOcclusionShape(BlockState state) {
+        return SHAPES[state.getValue(LAYERS) - 1];
     }
 
     @Override
-    public VoxelShape getCollisionShape(BlockState state, BlockView world, BlockPos pos, ShapeContext context) {
-        int layers = state.get(LAYERS);
+    public VoxelShape getCollisionShape(BlockState state, BlockGetter world, BlockPos pos, CollisionContext context) {
+        int layers = state.getValue(LAYERS);
         return layers == MAX_LAYERS ? FULL_COLLISION : SHAPES[layers - 1];
     }
 
     @Override
-    public VoxelShape getRaycastShape(BlockState state, BlockView world, BlockPos pos) {
-        return SHAPES[state.get(LAYERS) - 1];
+    public VoxelShape getInteractionShape(BlockState state, BlockGetter world, BlockPos pos) {
+        return SHAPES[state.getValue(LAYERS) - 1];
     }
 
     @Override
-    public boolean hasSidedTransparency(BlockState state) {
+    public boolean useShapeForLightOcclusion(BlockState state) {
         return true;
     }
 
     @Override
-    public boolean canPathfindThrough(BlockState state, BlockView world, BlockPos pos, NavigationType type) {
-        return type == NavigationType.LAND && state.get(LAYERS) < 5;
+    public boolean isPathfindable(BlockState state, PathComputationType type) {
+        return type == PathComputationType.LAND && state.getValue(LAYERS) < 5;
     }
 
     @Override
     public FluidState getFluidState(BlockState state) {
-        return state.get(WATERLOGGED) ? Fluids.WATER.getStill(false) : super.getFluidState(state);
+        return state.getValue(WATERLOGGED) ? Fluids.WATER.getSource() : super.getFluidState(state);
     }
 
     @Override
-    public BlockState getStateForNeighborUpdate(BlockState state, Direction direction, BlockState neighborState,
-                                               WorldAccess world, BlockPos pos, BlockPos neighborPos) {
-        if (state.get(WATERLOGGED)) {
-            world.scheduleFluidTick(pos, Fluids.WATER, Fluids.WATER.getTickRate(world));
+    public BlockState updateShape(BlockState state, net.minecraft.world.level.LevelReader world, net.minecraft.world.level.ScheduledTickAccess ticks,
+                                  BlockPos pos, Direction direction, BlockPos neighborPos, BlockState neighborState, net.minecraft.util.RandomSource random) {
+        if (state.getValue(WATERLOGGED)) {
+            ticks.scheduleTick(pos, Fluids.WATER, Fluids.WATER.getTickDelay(world));
         }
-        return super.getStateForNeighborUpdate(state, direction, neighborState, world, pos, neighborPos);
+        return super.updateShape(state, world, ticks, pos, direction, neighborPos, neighborState, random);
     }
 }

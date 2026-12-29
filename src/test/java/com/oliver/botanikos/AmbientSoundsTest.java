@@ -6,9 +6,9 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
-import net.minecraft.block.Block;
-import net.minecraft.registry.Registries;
-import net.minecraft.util.Identifier;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
 
 /** Keep the optional client resources in sync with the registry, including old topiary blocks. */
 public final class AmbientSoundsTest {
@@ -21,23 +21,23 @@ public final class AmbientSoundsTest {
                 var reader = new InputStreamReader(stream, StandardCharsets.UTF_8);
                 for (var entry : JsonParser.parseReader(reader).getAsJsonArray()) {
                     // Unfiltered IDs cover every size, growth mode, direction and layer.
-                    Identifier id = new Identifier(entry.getAsString());
+                    Identifier id = Identifier.parse(entry.getAsString());
                     if (groups.put(id, group) != null) throw new AssertionError("Duplicate AmbientSounds entry " + id);
                 }
             }
         }
 
         int blocks = 0, states = 0;
-        for (Identifier id : Registries.BLOCK.getIds()) {
+        for (Identifier id : BuiltInRegistries.BLOCK.keySet()) {
             if (!id.getNamespace().equals("botanikos")) continue;
-            Block block = Registries.BLOCK.get(id);
+            Block block = BuiltInRegistries.BLOCK.getValue(id);
             String expected = expectedGroup(block);
             String actual = groups.remove(id);
             if (!expected.equals(actual)) {
                 throw new AssertionError(id + " should be in " + expected + ", found " + actual);
             }
             blocks++;
-            states += block.getStateManager().getStates().size();
+            states += block.getStateDefinition().getPossibleStates().size();
         }
         if (!groups.isEmpty()) throw new AssertionError("Unknown AmbientSounds entries " + groups);
         System.out.println("AmbientSounds groups cover " + blocks + " Botanikos blocks and " + states + " states.");
@@ -49,6 +49,6 @@ public final class AmbientSoundsTest {
         if (block instanceof BoxEdgingBlock || block instanceof TopiaryBlock || block instanceof WisteriaBlock) {
             return "leave";
         }
-        throw new AssertionError("Choose an AmbientSounds group for " + Registries.BLOCK.getId(block));
+        throw new AssertionError("Choose an AmbientSounds group for " + BuiltInRegistries.BLOCK.getId(block));
     }
 }

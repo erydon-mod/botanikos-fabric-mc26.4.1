@@ -3,11 +3,10 @@ package com.oliver.botanikos;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReferenceArray;
-import net.fabricmc.fabric.api.renderer.v1.material.RenderMaterial;
-import net.fabricmc.fabric.api.renderer.v1.mesh.QuadEmitter;
-import net.minecraft.client.render.model.BakedQuad;
-import net.minecraft.util.math.Direction;
-import net.minecraft.util.math.MathHelper;
+import net.fabricmc.fabric.api.client.renderer.v1.mesh.QuadEmitter;
+import net.minecraft.client.resources.model.geometry.BakedQuad;
+import net.minecraft.core.Direction;
+import net.minecraft.util.Mth;
 
 final class LawnSlopeSurface {
     static final Direction[] SIDES = {Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST};
@@ -51,16 +50,16 @@ final class LawnSlopeSurface {
         return ((mask | (mask >>> 8)) & (sideBit(side) | touchingCorners)) != 0;
     }
 
-    static void emitTop(QuadEmitter emitter, BakedQuad source, RenderMaterial material,
+    static void emitTop(QuadEmitter emitter, BakedQuad source,
                         int mask, float height, TopUv uv) {
         float scale = dropScale(height);
         for (TurfPatch patch : patches(mask)) {
             Normal normal = scale == 1.0f ? patch.normal() : patch.thinLayerNormal();
-            emitter.fromVanilla(source, material, null);
+            emitter.fromBakedQuad(source);
             emitter.nominalFace(Direction.UP);
             for (int vertex = 0; vertex < 4; vertex++) {
                 Point point = patch.points()[vertex];
-                emitter.pos(vertex, point.x(), height + point.offset(scale), point.z());
+                emitter.pos(vertex, point.x(), height + point.move(scale), point.z());
                 emitter.uv(vertex, uv.u(point.x(), point.z()), uv.v(point.x(), point.z()));
                 emitter.normal(vertex, normal.x(), normal.y(), normal.z());
             }
@@ -68,9 +67,9 @@ final class LawnSlopeSurface {
         }
     }
 
-    static void emitSide(QuadEmitter emitter, BakedQuad source, RenderMaterial material, Direction side,
-                         float height, int mask, float neighborHeight, int neighborMask, float offset) {
-        emitter.fromVanilla(source, material, null);
+    static void emitSide(QuadEmitter emitter, BakedQuad source, Direction side,
+                         float height, int mask, float neighborHeight, int neighborMask, float move) {
+        emitter.fromBakedQuad(source);
         boolean alongX = side.getAxis() == Direction.Axis.Z;
         float scale = dropScale(height);
         float neighborScale = dropScale(neighborHeight);
@@ -108,8 +107,8 @@ final class LawnSlopeSurface {
             }
             if (startThickness < 0.0f || endThickness < 0.0f) {
                 float crossing = startThickness / (startThickness - endThickness);
-                float along = MathHelper.lerp(crossing, start, end);
-                float crossingY = MathHelper.lerp(crossing, upperStart, upperEnd);
+                float along = Mth.lerp(crossing, start, end);
+                float crossingY = Mth.lerp(crossing, upperStart, upperEnd);
                 if (startThickness < 0.0f) {
                     start = along;
                     upperStart = lowerStart = crossingY;
@@ -119,46 +118,46 @@ final class LawnSlopeSurface {
                 }
             }
 
-            float uStart = MathHelper.lerp(start, u0, u1);
-            float uEnd = MathHelper.lerp(end, u0, u1);
-            float vStart = upperStart == 0.0f ? vTop : MathHelper.lerp(lowerStart / upperStart, vBottom, vTop);
-            float vEnd = upperEnd == 0.0f ? vTop : MathHelper.lerp(lowerEnd / upperEnd, vBottom, vTop);
-            emitter.fromVanilla(source, material, null);
+            float uStart = Mth.lerp(start, u0, u1);
+            float uEnd = Mth.lerp(end, u0, u1);
+            float vStart = upperStart == 0.0f ? vTop : Mth.lerp(lowerStart / upperStart, vBottom, vTop);
+            float vEnd = upperEnd == 0.0f ? vTop : Mth.lerp(lowerEnd / upperEnd, vBottom, vTop);
+            emitter.fromBakedQuad(source);
             emitter.nominalFace(side);
             int first = side == Direction.NORTH || side == Direction.EAST ? 1 : 0;
             int second = 1 - first;
-            sideVertex(emitter, first, side, start, lowerStart, offset, uStart, vStart);
-            sideVertex(emitter, second, side, end, lowerEnd, offset, uEnd, vEnd);
-            sideVertex(emitter, 3 - first, side, start, upperStart, offset, uStart, vTop);
-            sideVertex(emitter, 3 - second, side, end, upperEnd, offset, uEnd, vTop);
+            sideVertex(emitter, first, side, start, lowerStart, move, uStart, vStart);
+            sideVertex(emitter, second, side, end, lowerEnd, move, uEnd, vEnd);
+            sideVertex(emitter, 3 - first, side, start, upperStart, move, uStart, vTop);
+            sideVertex(emitter, 3 - second, side, end, upperEnd, move, uEnd, vTop);
             emitter.emit();
         }
     }
 
     private static void sideVertex(QuadEmitter emitter, int vertex, Direction side, float along,
-                                   float height, float offset, float u, float v) {
+                                   float height, float move, float u, float v) {
         float x = switch (side) {
             case NORTH, SOUTH -> along;
-            case EAST -> 1.0f + offset;
-            case WEST -> -offset;
+            case EAST -> 1.0f + move;
+            case WEST -> -move;
             default -> throw new IllegalArgumentException("Expected a horizontal side");
         };
         float z = switch (side) {
             case EAST, WEST -> along;
-            case SOUTH -> 1.0f + offset;
-            case NORTH -> -offset;
+            case SOUTH -> 1.0f + move;
+            case NORTH -> -move;
             default -> throw new IllegalArgumentException("Expected a horizontal side");
         };
         emitter.pos(vertex, x, height, z);
         emitter.uv(vertex, u, v);
-        emitter.normal(vertex, side.getOffsetX(), 0.0f, side.getOffsetZ());
+        emitter.normal(vertex, side.getStepX(), 0.0f, side.getStepZ());
     }
 
     private static boolean levelEdge(int mask, Direction side) {
         if (mask == 0) {
             return true;
         }
-        float middle = LawnSlope.offset(mask, sideBit(side), 1);
+        float middle = LawnSlope.relative(mask, sideBit(side), 1);
         return edgeOffset(mask, side, 0, 1) == middle && edgeOffset(mask, side, 1, 1) == middle;
     }
 
@@ -167,7 +166,7 @@ final class LawnSlopeSurface {
             return 0;
         }
         if (along != 0 && along != 1) {
-            return LawnSlope.offset(mask, sideBit(side), downScale);
+            return LawnSlope.relative(mask, sideBit(side), downScale);
         }
         int bit = switch (side) {
             case NORTH -> along == 0 ? LawnSlope.NW : LawnSlope.NE;
@@ -176,7 +175,7 @@ final class LawnSlopeSurface {
             case WEST -> along == 0 ? LawnSlope.NW : LawnSlope.SW;
             default -> throw new IllegalArgumentException("Expected a horizontal side");
         };
-        return LawnSlope.offset(mask, bit, downScale);
+        return LawnSlope.relative(mask, bit, downScale);
     }
 
     private static int[] tritIndices() {
@@ -198,9 +197,9 @@ final class LawnSlopeSurface {
     }
 
     private static boolean needsCut(int mask, int edge, int start, int startEdge, int end, int endEdge) {
-        return LawnSlope.offset(mask, edge, 1) != 0
-            || LawnSlope.offset(mask, start, 1) != LawnSlope.offset(mask, startEdge, 1)
-            || LawnSlope.offset(mask, end, 1) != LawnSlope.offset(mask, endEdge, 1);
+        return LawnSlope.relative(mask, edge, 1) != 0
+            || LawnSlope.relative(mask, start, 1) != LawnSlope.relative(mask, startEdge, 1)
+            || LawnSlope.relative(mask, end, 1) != LawnSlope.relative(mask, endEdge, 1);
     }
 
     private static TurfPatch[] bakeTurf(int mask) {
@@ -259,9 +258,9 @@ final class LawnSlopeSurface {
         int edges = CORNER_EDGES[corner];
         int first = Integer.lowestOneBit(edges);
         // A thin layer scales only its downward bevel. Split opposing ramps too.
-        float left = LawnSlope.offset(mask, first, 1);
-        float right = LawnSlope.offset(mask, edges ^ first, 1);
-        boolean split = (left != 0 && right != 0) || LawnSlope.offset(mask, CORNER_BITS[corner], 1) != left + right;
+        float left = LawnSlope.relative(mask, first, 1);
+        float right = LawnSlope.relative(mask, edges ^ first, 1);
+        boolean split = (left != 0 && right != 0) || LawnSlope.relative(mask, CORNER_BITS[corner], 1) != left + right;
         return split ? corner : -1;
     }
 
@@ -271,32 +270,32 @@ final class LawnSlopeSurface {
 
     private static Normal normal(Point a, Point b, Point c, float downScale) {
         float abX = b.x() - a.x();
-        float abY = b.offset(downScale) - a.offset(downScale);
+        float abY = b.move(downScale) - a.move(downScale);
         float abZ = b.z() - a.z();
         float acX = c.x() - a.x();
-        float acY = c.offset(downScale) - a.offset(downScale);
+        float acY = c.move(downScale) - a.move(downScale);
         float acZ = c.z() - a.z();
         return unitNormal(abY * acZ - abZ * acY, abZ * acX - abX * acZ, abX * acY - abY * acX);
     }
 
     private static Normal unitNormal(float x, float y, float z) {
-        float inverseLength = 1.0f / MathHelper.sqrt(x * x + y * y + z * z);
+        float inverseLength = 1.0f / Mth.sqrt(x * x + y * y + z * z);
         return new Normal(x * inverseLength, y * inverseLength, z * inverseLength);
     }
 
     record TopUv(boolean swapAxes, float uNear, float uFar, float vNear, float vFar) {
         float u(float x, float z) {
-            return MathHelper.lerp(swapAxes ? z : x, uNear, uFar);
+            return Mth.lerp(swapAxes ? z : x, uNear, uFar);
         }
 
         float v(float x, float z) {
-            return MathHelper.lerp(swapAxes ? x : z, vNear, vFar);
+            return Mth.lerp(swapAxes ? x : z, vNear, vFar);
         }
     }
 
-    private record Point(float x, float z, float offset) {
-        float offset(float downScale) {
-            return offset < 0 ? offset * downScale : offset;
+    private record Point(float x, float z, float move) {
+        float move(float downScale) {
+            return move < 0 ? move * downScale : move;
         }
     }
 

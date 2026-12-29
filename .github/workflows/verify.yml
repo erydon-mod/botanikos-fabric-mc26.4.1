@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '25'
           cache: gradle
       - name: Check lawn geometry, foliage lighting and topiary migration
         run: ./gradlew --no-daemon check verifyTopiaryMigration

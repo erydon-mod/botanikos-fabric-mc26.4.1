@@ -6,38 +6,35 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.UnaryOperator;
-import net.minecraft.block.Block;
-import net.minecraft.block.BlockState;
-import net.minecraft.block.Blocks;
-import net.minecraft.block.ShapeContext;
-import net.minecraft.client.item.TooltipContext;
-import net.minecraft.item.ItemPlacementContext;
-import net.minecraft.item.ItemStack;
-import net.minecraft.state.StateManager;
-import net.minecraft.state.property.BooleanProperty;
-import net.minecraft.state.property.EnumProperty;
-import net.minecraft.state.property.IntProperty;
-import net.minecraft.state.property.Properties;
-import net.minecraft.text.Text;
-import net.minecraft.util.BlockMirror;
-import net.minecraft.util.BlockRotation;
-import net.minecraft.util.Formatting;
-import net.minecraft.util.function.BooleanBiFunction;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.Direction;
-import net.minecraft.util.shape.VoxelShape;
-import net.minecraft.util.shape.VoxelShapes;
-import net.minecraft.world.BlockView;
-import net.minecraft.world.World;
-import net.minecraft.world.WorldAccess;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.item.context.BlockPlaceContext;
+import net.minecraft.world.level.block.state.StateDefinition;
+import net.minecraft.world.level.block.state.properties.BooleanProperty;
+import net.minecraft.world.level.block.state.properties.EnumProperty;
+import net.minecraft.world.level.block.state.properties.IntegerProperty;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.level.block.Mirror;
+import net.minecraft.world.level.block.Rotation;
+import net.minecraft.ChatFormatting;
+import net.minecraft.world.phys.shapes.BooleanOp;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.phys.shapes.VoxelShape;
+import net.minecraft.world.phys.shapes.Shapes;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.Level;
 
-final class BoxEdgingBlock extends Block {
-    static final BooleanProperty TALL = BooleanProperty.of("tall");
-    static final EnumProperty<Direction.Axis> AXIS = Properties.HORIZONTAL_AXIS;
-    static final IntProperty LAYERS = Properties.LAYERS;
+final class BoxEdgingBlock extends Block implements GardenTips {
+    static final BooleanProperty TALL = BooleanProperty.create("tall");
+    static final EnumProperty<Direction.Axis> AXIS = BlockStateProperties.HORIZONTAL_AXIS;
+    static final IntegerProperty LAYERS = BlockStateProperties.LAYERS;
     private static final Map<Direction, BooleanProperty> CONNECTIONS = Map.of(
-        Direction.NORTH, Properties.NORTH, Direction.EAST, Properties.EAST,
-        Direction.SOUTH, Properties.SOUTH, Direction.WEST, Properties.WEST);
+        Direction.NORTH, BlockStateProperties.NORTH, Direction.EAST, BlockStateProperties.EAST,
+        Direction.SOUTH, BlockStateProperties.SOUTH, Direction.WEST, BlockStateProperties.WEST);
     private static final int PROFILE_COUNT = 16;
     private static final int SHAPE_RESOLUTION = 16;
     private static final VoxelShape[][] SHORT_SHAPES = buildShapes(false);
@@ -46,53 +43,53 @@ final class BoxEdgingBlock extends Block {
     private static final Cache<Incline, VoxelShape> SLOPE_SHAPES = CacheBuilder.newBuilder().maximumSize(192).build();
     private final String tooltipKey;
 
-    BoxEdgingBlock(Settings settings, String tooltipKey) {
-        super(settings);
+    BoxEdgingBlock(Properties properties, String tooltipKey) {
+        super(properties);
         this.tooltipKey = tooltipKey;
-        setDefaultState(getStateManager().getDefaultState().with(AXIS, Direction.Axis.Z).with(TALL, false)
-            .with(LAYERS, 8)
-            .with(Properties.NORTH, false).with(Properties.EAST, false)
-            .with(Properties.SOUTH, false).with(Properties.WEST, false));
+        registerDefaultState(getStateDefinition().any().setValue(AXIS, Direction.Axis.Z).setValue(TALL, false)
+            .setValue(LAYERS, 8)
+            .setValue(BlockStateProperties.NORTH, false).setValue(BlockStateProperties.EAST, false)
+            .setValue(BlockStateProperties.SOUTH, false).setValue(BlockStateProperties.WEST, false));
     }
 
     @Override
-    protected void appendProperties(StateManager.Builder<Block, BlockState> builder) {
-        builder.add(AXIS, TALL, LAYERS, Properties.NORTH, Properties.EAST, Properties.SOUTH, Properties.WEST);
+    protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
+        builder.add(AXIS, TALL, LAYERS, BlockStateProperties.NORTH, BlockStateProperties.EAST, BlockStateProperties.SOUTH, BlockStateProperties.WEST);
     }
 
     @Override
-    public BlockState getPlacementState(ItemPlacementContext context) {
-        BlockView world = context.getWorld();
-        BlockPos pos = context.getBlockPos();
-        BlockPos support = pos.down();
+    public BlockState getStateForPlacement(BlockPlaceContext context) {
+        BlockGetter world = context.getLevel();
+        BlockPos pos = context.getClickedPos();
+        BlockPos support = pos.below();
         BlockState below = world.getBlockState(support);
-        BlockState state = getDefaultState().with(AXIS, context.getHorizontalPlayerFacing().getAxis())
-            .with(TALL, below.isOf(this) || world.getBlockState(pos.up()).isOf(this))
-            .with(LAYERS, below.isOf(this) ? below.get(LAYERS) : PlantingSurface.layersAt(world, support, below));
+        BlockState state = defaultBlockState().setValue(AXIS, context.getHorizontalDirection().getAxis())
+            .setValue(TALL, below.is(this) || world.getBlockState(pos.above()).is(this))
+            .setValue(LAYERS, below.is(this) ? below.getValue(LAYERS) : PlantingSurface.layersAt(world, support, below));
         return updateConnections(state, world, pos);
     }
 
     @Override
-    public BlockState getStateForNeighborUpdate(BlockState state, Direction direction, BlockState neighborState,
-                                                WorldAccess world, BlockPos pos, BlockPos neighborPos) {
-        boolean connects = neighborState.isOf(this);
+    public BlockState updateShape(BlockState state, net.minecraft.world.level.LevelReader world, net.minecraft.world.level.ScheduledTickAccess ticks,
+                                  BlockPos pos, Direction direction, BlockPos neighborPos, BlockState neighborState, net.minecraft.util.RandomSource random) {
+        boolean connects = neighborState.is(this);
         if (direction.getAxis().isVertical()) {
-            state = state.with(TALL, connects || world.getBlockState(pos.offset(direction.getOpposite())).isOf(this));
+            state = state.setValue(TALL, connects || world.getBlockState(pos.relative(direction.getOpposite())).is(this));
             if (direction == Direction.DOWN) {
-                int layers = connects ? neighborState.get(LAYERS) : PlantingSurface.layersAt(world, neighborPos, neighborState);
-                if (state.get(LAYERS) != layers) {
-                    state = updateConnections(state.with(LAYERS, layers), world, pos);
+                int layers = connects ? neighborState.getValue(LAYERS) : PlantingSurface.layersAt(world, neighborPos, neighborState);
+                if (state.getValue(LAYERS) != layers) {
+                    state = updateConnections(state.setValue(LAYERS, layers), world, pos);
                 }
             }
             return state;
         }
-        return state.with(CONNECTIONS.get(direction), connects && state.get(LAYERS).equals(neighborState.get(LAYERS)));
+        return state.setValue(CONNECTIONS.get(direction), connects && state.getValue(LAYERS).equals(neighborState.getValue(LAYERS)));
     }
 
-    private BlockState updateConnections(BlockState state, BlockView world, BlockPos pos) {
-        for (Direction side : Direction.Type.HORIZONTAL) {
-            BlockState neighbor = world.getBlockState(pos.offset(side));
-            state = state.with(CONNECTIONS.get(side), neighbor.isOf(this) && state.get(LAYERS).equals(neighbor.get(LAYERS)));
+    private BlockState updateConnections(BlockState state, BlockGetter world, BlockPos pos) {
+        for (Direction side : Direction.Plane.HORIZONTAL) {
+            BlockState neighbor = world.getBlockState(pos.relative(side));
+            state = state.setValue(CONNECTIONS.get(side), neighbor.is(this) && state.getValue(LAYERS).equals(neighbor.getValue(LAYERS)));
         }
         return state;
     }
@@ -107,34 +104,34 @@ final class BoxEdgingBlock extends Block {
 
     // Saved connections stay level for renderers without a world view. Resolve inclines
     // locally so old edging, pasted rows and neighbours across a cell boundary all join.
-    static Layout survey(BlockState state, BlockView world, BlockPos pos) {
-        BlockPos.Mutable cursor = new BlockPos.Mutable();
-        boolean tall = state.get(TALL);
+    static Layout survey(BlockState state, BlockGetter world, BlockPos pos) {
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        boolean tall = state.getValue(TALL);
         Row here = row(state, world, pos, 0, cursor, tall);
         Row below = Row.NONE, above = Row.NONE;
-        boolean stretch = false;
+        boolean expandTowards = false;
         long lowerRise = 0;
         if (tall) {
-            BlockState lower = PlantingSurface.outlineNeighbor(world, cursor.set(pos, Direction.DOWN));
-            BlockState upper = PlantingSurface.outlineNeighbor(world, cursor.set(pos, Direction.UP));
-            if (lower.isOf(state.getBlock())) {
+            BlockState lower = PlantingSurface.outlineNeighbor(world, cursor.setWithOffset(pos, Direction.DOWN));
+            BlockState upper = PlantingSurface.outlineNeighbor(world, cursor.setWithOffset(pos, Direction.UP));
+            if (lower.is(state.getBlock())) {
                 below = row(lower, world, pos, -1, cursor, true);
                 // A legacy lower piece stretched to y=1 ends on a level plane.
-                if (lower.get(LAYERS).equals(state.get(LAYERS))) lowerRise = below.rise;
+                if (lower.getValue(LAYERS).equals(state.getValue(LAYERS))) lowerRise = below.rise;
             }
-            if (upper.isOf(state.getBlock())) {
+            if (upper.is(state.getBlock())) {
                 above = row(upper, world, pos, 1, cursor, false);
-                stretch = upper.get(LAYERS) == 8 && state.get(LAYERS) != 8;
+                expandTowards = upper.getValue(LAYERS) == 8 && state.getValue(LAYERS) != 8;
             }
         }
         return new Layout(here.mask, here.shorter, above.mask, below.mask, below.shorter,
-            HedgeSlope.of(here.mask, here.rise, below.mask, lowerRise, stretch));
+            HedgeSlope.of(here.mask, here.rise, below.mask, lowerRise, expandTowards));
     }
 
-    private static Row row(BlockState state, BlockView world, BlockPos pos, int dy, BlockPos.Mutable cursor,
+    private static Row row(BlockState state, BlockGetter world, BlockPos pos, int dy, BlockPos.MutableBlockPos cursor,
                            boolean checkHeight) {
         Block species = state.getBlock();
-        int layers = state.get(LAYERS);
+        int layers = state.getValue(LAYERS);
         int crossing = layers >= 7 ? 1 : layers <= 2 ? -1 : 0;
         int mask = connectionMask(state), shorter = 0;
         long rise = 0;
@@ -144,26 +141,26 @@ final class BoxEdgingBlock extends Block {
             if ((mask & arm.closer) != 0 || !checkHeight && (mask & arm.bit) != 0) continue;
             cursor.set(x + arm.dx, y, z + arm.dz);
             BlockState neighbour = PlantingSurface.outlineNeighbor(world, cursor);
-            int delta = neighbour.isOf(species) ? neighbour.get(LAYERS) - layers : 8;
+            int delta = neighbour.is(species) ? neighbour.getValue(LAYERS) - layers : 8;
             if (Math.abs(delta) > 2 && crossing != 0) {
                 // A planted uphill neighbour needs a layer under it. The exposed sides
                 // of an ordinary level run usually end here after one read.
                 if (crossing > 0 && neighbour.isAir()) continue;
                 neighbour = PlantingSurface.outlineNeighbor(world, cursor.move(0, crossing, 0));
-                if (neighbour.isOf(species)) delta = crossing * 8 + neighbour.get(LAYERS) - layers;
+                if (neighbour.is(species)) delta = crossing * 8 + neighbour.getValue(LAYERS) - layers;
             }
             if (Math.abs(delta) > 2) continue;
             if (arm.closer != 0 && !canJoinDiagonal(world, cursor, x, z, 8 * y + layers, delta, arm)) continue;
             mask |= arm.bit;
             rise |= (delta & 15L) << (4 * arm.ordinal());
-            if (checkHeight && !neighbour.get(TALL)) shorter |= arm.bit;
+            if (checkHeight && !neighbour.getValue(TALL)) shorter |= arm.bit;
         }
         return new Row(mask, shorter, rise);
     }
 
     // Both ends inspect the same columns, regardless of placement order or a
     // step across a block boundary. Heights are in eighths, with 8 at y = 0.
-    private static boolean canJoinDiagonal(BlockView world, BlockPos.Mutable cursor, int x, int z,
+    private static boolean canJoinDiagonal(BlockGetter world, BlockPos.MutableBlockPos cursor, int x, int z,
                                            int height, int delta, HedgeDirection arm) {
         int low = height + Math.min(0, delta), high = height + Math.max(0, delta);
         // Mirror the uphill air check when looking down from a pasted, unsupported row.
@@ -181,11 +178,11 @@ final class BoxEdgingBlock extends Block {
             && noNearerHedge(world, cursor, tx - mx, tz - mz, low, high);
     }
 
-    private static boolean noNearerHedge(BlockView world, BlockPos.Mutable cursor, int x, int z,
+    private static boolean noNearerHedge(BlockGetter world, BlockPos.MutableBlockPos cursor, int x, int z,
                                          int low, int high) {
         // Never load a missing chunk while picking or assume it contains no hedges.
-        if (world instanceof World level) {
-            world = level.getChunkManager().getWorldChunk(x >> 4, z >> 4);
+        if (world instanceof Level level) {
+            world = level.getChunkSource().getChunkNow(x >> 4, z >> 4);
             if (world == null) return false;
         }
         int first = (low - 1) >> 3, last = (high - 1) >> 3;
@@ -193,21 +190,21 @@ final class BoxEdgingBlock extends Block {
         for (int row = (low - 3) >> 3; row <= ((high + 1) >> 3); row++) {
             BlockState cell = world.getBlockState(cursor.set(x, row, z));
             if (cell.getBlock() instanceof BoxEdgingBlock) {
-                int base = row * 8 + cell.get(LAYERS);
+                int base = row * 8 + cell.getValue(LAYERS);
                 if (base >= low - 2 && base <= high + 2) return false;
             }
             if (row < first || row > last) continue;
-            if (cell.isOf(Blocks.VOID_AIR)) return false;
+            if (cell.is(Blocks.VOID_AIR)) return false;
             if (row == last && cell.isAir()) break; // Nothing can be planted on air.
         }
         return true;
     }
 
     @Override
-    public VoxelShape getOutlineShape(BlockState state, BlockView world, BlockPos pos, ShapeContext context) {
+    public VoxelShape getShape(BlockState state, BlockGetter world, BlockPos pos, CollisionContext context) {
         Layout run = survey(state, world, pos);
-        int layers = state.get(LAYERS);
-        boolean tall = state.get(TALL);
+        int layers = state.getValue(LAYERS);
+        boolean tall = state.getValue(TALL);
         int profile = BoxEdgingFootprint.stepProfile(run.key, run.below, run.belowShorter);
         int lowerCaps = profile & run.belowShorter & ~run.key;
         int upperCaps = lowerCaps | run.shorter;
@@ -219,48 +216,47 @@ final class BoxEdgingBlock extends Block {
         return STEP_SHAPES.computeIfAbsent(new StepShape(profile, layers, lowerCaps, upperCaps), BoxEdgingBlock::buildStep);
     }
 
-    @Override
-    public void appendTooltip(ItemStack stack, BlockView world, List<Text> tooltip, TooltipContext context) {
-        tooltip.add(Text.translatable(tooltipKey).formatted(Formatting.GRAY));
-        tooltip.add(Text.translatable("tooltip.botanikos.hedge.diagonal").formatted(Formatting.GRAY));
-        tooltip.add(Text.translatable("tooltip.botanikos.hedge.stack").formatted(Formatting.GRAY));
+    public void addGardenTips(List<Component> tooltip) {
+        tooltip.add(Component.translatable(tooltipKey).withStyle(ChatFormatting.GRAY));
+        tooltip.add(Component.translatable("tooltip.botanikos.hedge.diagonal").withStyle(ChatFormatting.GRAY));
+        tooltip.add(Component.translatable("tooltip.botanikos.hedge.stack").withStyle(ChatFormatting.GRAY));
     }
 
     @Override
-    public boolean isSideInvisible(BlockState state, BlockState adjacent, Direction side) {
-        if (!adjacent.isOf(this) || !state.get(TALL) || !adjacent.get(TALL)) {
+    public boolean skipRendering(BlockState state, BlockState adjacent, Direction side) {
+        if (!adjacent.is(this) || !state.getValue(TALL) || !adjacent.getValue(TALL)) {
             return false;
         }
         if (side.getAxis().isHorizontal()) {
-            return state.get(LAYERS).equals(adjacent.get(LAYERS)) && state.get(CONNECTIONS.get(side))
-                && adjacent.get(CONNECTIONS.get(side.getOpposite()));
+            return state.getValue(LAYERS).equals(adjacent.getValue(LAYERS)) && state.getValue(CONNECTIONS.get(side))
+                && adjacent.getValue(CONNECTIONS.get(side.getOpposite()));
         }
         int mask = connectionMask(state);
-        return state.get(LAYERS).equals(adjacent.get(LAYERS)) && mask == connectionMask(adjacent);
+        return state.getValue(LAYERS).equals(adjacent.getValue(LAYERS)) && mask == connectionMask(adjacent);
     }
 
     @Override
-    public BlockState rotate(BlockState state, BlockRotation rotation) {
-        Direction along = state.get(AXIS) == Direction.Axis.X ? Direction.EAST : Direction.SOUTH;
-        return transformConnections(state, rotation::rotate).with(AXIS, rotation.rotate(along).getAxis());
+    public BlockState rotate(BlockState state, Rotation rotation) {
+        Direction along = state.getValue(AXIS) == Direction.Axis.X ? Direction.EAST : Direction.SOUTH;
+        return transformConnections(state, rotation::rotate).setValue(AXIS, rotation.rotate(along).getAxis());
     }
 
     @Override
-    public BlockState mirror(BlockState state, BlockMirror mirror) {
-        return transformConnections(state, mirror::apply);
+    public BlockState mirror(BlockState state, Mirror mirror) {
+        return transformConnections(state, mirror::mirror);
     }
 
     static int connectionMask(BlockState state) {
-        return (state.get(Properties.NORTH) ? BoxEdgingFootprint.NORTH : 0)
-            | (state.get(Properties.EAST) ? BoxEdgingFootprint.EAST : 0)
-            | (state.get(Properties.SOUTH) ? BoxEdgingFootprint.SOUTH : 0)
-            | (state.get(Properties.WEST) ? BoxEdgingFootprint.WEST : 0);
+        return (state.getValue(BlockStateProperties.NORTH) ? BoxEdgingFootprint.NORTH : 0)
+            | (state.getValue(BlockStateProperties.EAST) ? BoxEdgingFootprint.EAST : 0)
+            | (state.getValue(BlockStateProperties.SOUTH) ? BoxEdgingFootprint.SOUTH : 0)
+            | (state.getValue(BlockStateProperties.WEST) ? BoxEdgingFootprint.WEST : 0);
     }
 
     private static BlockState transformConnections(BlockState state, UnaryOperator<Direction> transform) {
         BlockState result = state;
-        for (Direction side : Direction.Type.HORIZONTAL) {
-            result = result.with(CONNECTIONS.get(transform.apply(side)), state.get(CONNECTIONS.get(side)));
+        for (Direction side : Direction.Plane.HORIZONTAL) {
+            result = result.setValue(CONNECTIONS.get(transform.apply(side)), state.getValue(CONNECTIONS.get(side)));
         }
         return result;
     }
@@ -290,12 +286,12 @@ final class BoxEdgingBlock extends Block {
         float shortRoof = bottom + 0.5f;
         VoxelShape lower = step.lowerCaps == 0 ? SHORT_SHAPES[step.layers - 1][step.profile]
             : buildShape(step.profile, bottom, shortRoof, step.lowerCaps);
-        return VoxelShapes.union(lower, buildShape(step.profile, shortRoof, bottom + 1, step.upperCaps));
+        return Shapes.or(lower, buildShape(step.profile, shortRoof, bottom + 1, step.upperCaps));
     }
 
     private static VoxelShape buildShape(int profile, float bottom, float top, int roundedPorts) {
         float step = 1.0f / SHAPE_RESOLUTION;
-        VoxelShape shape = VoxelShapes.empty();
+        VoxelShape shape = Shapes.empty();
         for (int z = 0; z < SHAPE_RESOLUTION; z++) {
             int start = -1;
             for (int x = 0; x <= SHAPE_RESOLUTION; x++) {
@@ -304,7 +300,7 @@ final class BoxEdgingBlock extends Block {
                 if (inside && start == -1) {
                     start = x;
                 } else if (!inside && start != -1) {
-                    shape = VoxelShapes.union(shape, VoxelShapes.cuboid(start * step, bottom, z * step,
+                    shape = Shapes.or(shape, Shapes.box(start * step, bottom, z * step,
                         x * step, top, (z + 1) * step));
                     start = -1;
                 }
@@ -321,8 +317,8 @@ final class BoxEdgingBlock extends Block {
 
     // Quantise only the picking outline. Merge equal spans before combining the rows.
     private static VoxelShape buildIncline(Incline run) {
-        float offset = PlantingSurface.verticalOffset(run.layers);
-        VoxelShape shape = VoxelShapes.empty();
+        float move = PlantingSurface.verticalOffset(run.layers);
+        VoxelShape shape = Shapes.empty();
         // A two-by-one half ends a block from the centre, plus the
         // projection of its half width. Only these wider runs need extra rows.
         int padding = run.profile > 255 ? 10 : run.profile > 15 ? 3 : 0;
@@ -337,13 +333,13 @@ final class BoxEdgingBlock extends Block {
                         BoxEdgingFootprint.HALF_WIDTH, run.lowerCaps)) {
                     boolean full = run.tall && (run.lowerCaps == run.upperCaps
                         || BoxEdgingFootprint.contains(run.profile, false, px, pz, BoxEdgingFootprint.HALF_WIDTH, run.upperCaps));
-                    low = Math.round(run.slope.height(px, 0, pz, offset) * 16);
-                    high = Math.round(run.slope.height(px, full ? 1 : .5f, pz, offset) * 16);
+                    low = Math.round(run.slope.height(px, 0, pz, move) * 16);
+                    high = Math.round(run.slope.height(px, full ? 1 : .5f, pz, move) * 16);
                 }
                 if (low != bottom || high != top) {
                     if (top > bottom) {
-                        shape = VoxelShapes.combine(shape, createCuboidShape(start, bottom, z, x, top, z + 1),
-                            BooleanBiFunction.OR);
+                        shape = Shapes.joinUnoptimized(shape, box(start, bottom, z, x, top, z + 1),
+                            BooleanOp.OR);
                     }
                     start = x;
                     bottom = low;
@@ -351,6 +347,6 @@ final class BoxEdgingBlock extends Block {
                 }
             }
         }
-        return shape.simplify();
+        return shape.optimize();
     }
 }

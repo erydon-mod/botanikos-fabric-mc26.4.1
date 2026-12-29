@@ -4,14 +4,10 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import net.minecraft.client.item.TooltipContext;
-import net.minecraft.client.render.block.BlockModels;
-import net.minecraft.client.render.model.json.ModelVariantMap;
-import net.minecraft.item.ItemStack;
-import net.minecraft.registry.Registries;
-import net.minecraft.text.Text;
-import net.minecraft.text.TranslatableTextContent;
-import net.minecraft.util.Identifier;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.resources.Identifier;
 
 public final class OrnamentalGrassTest {
     public static void main(String[] args) throws Exception {
@@ -56,27 +52,27 @@ public final class OrnamentalGrassTest {
 
     private static void checkModels(OrnamentalGrass grass) throws IOException {
         var block = Botanikos.grass(grass);
-        Identifier id = new Identifier("botanikos", grass.path());
-        check(Registries.BLOCK.get(id) == block && Registries.ITEM.get(id) == block.asItem(), "Missing " + id);
-        check(block.getDefaultState().get(OrnamentalGrassBlock.SIZE) == 2, "Expected a medium " + id);
-        var tooltip = new ArrayList<Text>();
-        block.appendTooltip(new ItemStack(block), null, tooltip, TooltipContext.BASIC);
+        Identifier id = Identifier.fromNamespaceAndPath("botanikos", grass.path());
+        check(BuiltInRegistries.BLOCK.getValue(id) == block && BuiltInRegistries.ITEM.getValue(id) == block.asItem(), "Missing " + id);
+        check(block.defaultBlockState().getValue(OrnamentalGrassBlock.SIZE) == 2, "Expected a medium " + id);
+        var tooltip = new ArrayList<Component>();
+        block.addGardenTips(tooltip);
         String resizeKey = grass.isLavender() ? "tooltip.botanikos.lavender.resize" : "tooltip.botanikos.grass.resize";
-        check(tooltip.stream().anyMatch(line -> line.getContent() instanceof TranslatableTextContent text
+        check(tooltip.stream().anyMatch(line -> line.getContents() instanceof TranslatableContents text
             && resizeKey.equals(text.getKey())), "Wrong resize hint for " + id);
-        var context = new ModelVariantMap.DeserializationContext();
-        context.setStateFactory(block.getStateManager());
         String path = "/assets/botanikos/blockstates/" + grass.path() + ".json";
         try (var stream = OrnamentalGrassTest.class.getResourceAsStream(path)) {
             check(stream != null, "Missing " + path);
-            var models = ModelVariantMap.fromJson(context, new InputStreamReader(stream, StandardCharsets.UTF_8));
-            // Distinct single-model weights keep Minecraft from skipping redraws on size or layer changes.
-            check(models.getAllModels().size() == 24, "Merged size or layer states for " + id);
-            var fallback = new Identifier("botanikos", "block/" + grass.path());
-            for (var state : block.getStateManager().getStates()) {
-                var model = models.getVariant(BlockModels.getModelId(state).getVariant());
-                check(model != null && model.getVariants().size() == 1
-                    && model.getVariants().get(0).getLocation().equals(fallback), "Wrong model for " + state);
+            var variants = com.google.gson.JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8))
+                .getAsJsonObject().getAsJsonObject("variants");
+            check(variants.size() == 24, "Merged size or layer states for " + id);
+            var weights = new java.util.HashSet<Integer>();
+            for (var state : block.getStateDefinition().getPossibleStates()) {
+                String key = "layers=" + state.getValue(OrnamentalGrassBlock.LAYERS)
+                    + ",size=" + state.getValue(OrnamentalGrassBlock.SIZE);
+                var model = variants.getAsJsonObject(key);
+                check(model != null && model.get("model").getAsString().equals("botanikos:block/" + grass.path())
+                    && weights.add(model.get("weight").getAsInt()), "Wrong or merged model for " + state);
             }
         }
     }

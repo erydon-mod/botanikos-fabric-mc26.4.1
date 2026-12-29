@@ -3,36 +3,36 @@ package com.oliver.botanikos;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.function.Supplier;
-import net.minecraft.block.BlockState;
-import net.minecraft.util.hit.BlockHitResult;
-import net.minecraft.util.hit.HitResult;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.ChunkSectionPos;
-import net.minecraft.util.math.ChunkPos;
-import net.minecraft.util.math.Direction;
-import net.minecraft.util.math.Vec3d;
-import net.minecraft.world.BlockView;
-import net.minecraft.world.RaycastContext;
-import net.minecraft.world.World;
-import net.minecraft.world.chunk.ChunkSection;
-import net.minecraft.world.chunk.WorldChunk;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.LevelChunk;
 
 public final class TopiaryRaycast {
-    private static final ThreadLocal<RaycastContext> VANILLA_PASS = new ThreadLocal<>();
+    private static final ThreadLocal<ClipContext> VANILLA_PASS = new ThreadLocal<>();
     private static final double CELL_EPSILON = 1.0e-7;
 
     private TopiaryRaycast() {
     }
 
     public interface ContextAccess {
-        RaycastContext.ShapeType botanikos$shapeType();
+        ClipContext.Block botanikos$shapeType();
     }
 
-    public static boolean isOutline(RaycastContext context) {
-        return ((ContextAccess) context).botanikos$shapeType() == RaycastContext.ShapeType.OUTLINE;
+    public static boolean isOutline(ClipContext context) {
+        return ((ContextAccess) context).botanikos$shapeType() == ClipContext.Block.OUTLINE;
     }
 
-    public static boolean skipAnchorShape(RaycastContext context, BlockState state) {
+    public static boolean skipAnchorShape(ClipContext context, BlockState state) {
         return VANILLA_PASS.get() == context && isOverhangingPlant(state);
     }
 
@@ -45,8 +45,8 @@ public final class TopiaryRaycast {
             || TopiaryBlock.isCrownAnchor(state);
     }
 
-    public static BlockHitResult cast(World world, RaycastContext context, Supplier<BlockHitResult> vanillaRay) {
-        RaycastContext previous = VANILLA_PASS.get();
+    public static BlockHitResult cast(Level world, ClipContext context, Supplier<BlockHitResult> vanillaRay) {
+        ClipContext previous = VANILLA_PASS.get();
         BlockHitResult vanilla;
         // An oversized shape can hit beyond the current voxel. Let vanilla find the closer resident first.
         VANILLA_PASS.set(context);
@@ -60,32 +60,32 @@ public final class TopiaryRaycast {
             }
         }
 
-        return findCloser(world, context.getStart(), context.getEnd(), vanilla, false);
+        return findCloser(world, context.getFrom(), context.getTo(), vanilla, false);
     }
 
     /** For editors that provide a nearest ordinary hit from their own block traversal. */
-    public static BlockHitResult findCloser(World world, Vec3d start, Vec3d end, BlockHitResult original) {
-        return findCloser(world, start, end, original, true);
+    public static BlockHitResult findCloser(Level world, Vec3 from, Vec3 end, BlockHitResult original) {
+        return findCloser(world, from, end, original, true);
     }
 
-    private static BlockHitResult findCloser(World world, Vec3d start, Vec3d end, BlockHitResult original,
+    private static BlockHitResult findCloser(Level world, Vec3 from, Vec3 end, BlockHitResult original,
                                              boolean stopAtUnloaded) {
-        Vec3d stop = original == null ? end : original.getPos();
-        if (start.equals(stop)) {
+        Vec3 stop = original == null ? end : original.getLocation();
+        if (from.equals(stop)) {
             return original;
         }
-        Search search = new Search(world, start, end, original, stopAtUnloaded);
-        BlockHitResult result = BlockView.raycast(start, stop, search, Search::visit, cursor -> cursor.best);
+        Search search = new Search(world, from, end, original, stopAtUnloaded);
+        BlockHitResult result = BlockGetter.traverseBlocks(from, stop, search, Search::visit, cursor -> cursor.best);
         return result == null || result.getType() == HitResult.Type.MISS ? original : result;
     }
 
     private static final class Search {
-        private final World world;
-        private final Vec3d start;
-        private final Vec3d end;
+        private final Level world;
+        private final Vec3 from;
+        private final Vec3 end;
         private final boolean stopAtUnloaded;
         // Null values remember loaded sections without overhanging plants as well as unavailable sections.
-        private final Long2ObjectOpenHashMap<ChunkSection> sections = new Long2ObjectOpenHashMap<>(8);
+        private final Long2ObjectOpenHashMap<LevelChunkSection> sections = new Long2ObjectOpenHashMap<>(8);
         private LongOpenHashSet tested;
         private long windowMin = Long.MIN_VALUE;
         private long windowMax = Long.MIN_VALUE;
@@ -97,19 +97,19 @@ public final class TopiaryRaycast {
         private BlockHitResult best;
         private double bestDistance;
 
-        Search(World world, Vec3d start, Vec3d end, BlockHitResult original, boolean stopAtUnloaded) {
+        Search(Level world, Vec3 from, Vec3 end, BlockHitResult original, boolean stopAtUnloaded) {
             this.world = world;
-            this.start = start;
+            this.from = from;
             this.end = end;
             this.stopAtUnloaded = stopAtUnloaded;
             best = original;
             bestDistance = original == null || original.getType() == HitResult.Type.MISS
-                ? Double.POSITIVE_INFINITY : start.squaredDistanceTo(original.getPos());
+                ? Double.POSITIVE_INFINITY : from.distanceToSqr(original.getLocation());
         }
 
         BlockHitResult visit(BlockPos cell) {
-            if (stopAtUnloaded && (world.isOutOfHeightLimit(cell.getY()) || !isTraversable(cell))) {
-                return BlockHitResult.createMissed(start, Direction.UP, cell.toImmutable());
+            if (stopAtUnloaded && (world.isOutsideBuildHeight(cell.getY()) || !isTraversable(cell))) {
+                return BlockHitResult.miss(from, Direction.UP, cell.immutable());
             }
             // Grass plumes can reach three cells above the anchor. A low planting bed reaches one below.
             int minX = cell.getX() - 1;
@@ -137,29 +137,29 @@ public final class TopiaryRaycast {
                 }
             }
             // A candidate discovered early in the adjacent-cell search can lie past later candidates.
-            return best != null && inCell(best.getPos(), cell) ? best : null;
+            return best != null && inCell(best.getLocation(), cell) ? best : null;
         }
 
         private boolean isTraversable(BlockPos cell) {
-            int x = ChunkSectionPos.getSectionCoord(cell.getX());
-            int z = ChunkSectionPos.getSectionCoord(cell.getZ());
-            long key = ChunkPos.toLong(x, z);
+            int x = SectionPos.blockToSectionCoord(cell.getX());
+            int z = SectionPos.blockToSectionCoord(cell.getZ());
+            long key = ChunkPos.pack(x, z);
             if (key != traversedChunk) {
                 traversedChunk = key;
-                traversedChunkLoaded = world.getChunkManager().getWorldChunk(x, z) != null;
+                traversedChunkLoaded = world.getChunkSource().getChunkNow(x, z) != null;
             }
             return traversedChunkLoaded;
         }
 
         private void scanSections(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
-            int lowSectionX = ChunkSectionPos.getSectionCoord(minX);
-            int lowSectionY = ChunkSectionPos.getSectionCoord(minY);
-            int lowSectionZ = ChunkSectionPos.getSectionCoord(minZ);
-            int highSectionX = ChunkSectionPos.getSectionCoord(maxX);
-            int highSectionY = ChunkSectionPos.getSectionCoord(maxY);
-            int highSectionZ = ChunkSectionPos.getSectionCoord(maxZ);
-            long low = ChunkSectionPos.asLong(lowSectionX, lowSectionY, lowSectionZ);
-            long high = ChunkSectionPos.asLong(highSectionX, highSectionY, highSectionZ);
+            int lowSectionX = SectionPos.blockToSectionCoord(minX);
+            int lowSectionY = SectionPos.blockToSectionCoord(minY);
+            int lowSectionZ = SectionPos.blockToSectionCoord(minZ);
+            int highSectionX = SectionPos.blockToSectionCoord(maxX);
+            int highSectionY = SectionPos.blockToSectionCoord(maxY);
+            int highSectionZ = SectionPos.blockToSectionCoord(maxZ);
+            long low = SectionPos.asLong(lowSectionX, lowSectionY, lowSectionZ);
+            long high = SectionPos.asLong(highSectionX, highSectionY, highSectionZ);
             if (low != windowMin || high != windowMax) {
                 windowMin = low;
                 windowMax = high;
@@ -169,7 +169,7 @@ public final class TopiaryRaycast {
                     for (int z = lowSectionZ; z <= highSectionZ; z++) {
                         for (int x = lowSectionX; x <= highSectionX; x++) {
                             if (section(x, y, z) != null) {
-                                if (verticalSections != null && verticalSections.contains(ChunkSectionPos.asLong(x, y, z))) {
+                                if (verticalSections != null && verticalSections.contains(SectionPos.asLong(x, y, z))) {
                                     windowHasVerticalPlants = true;
                                 } else {
                                     windowHasWidePlants = true;
@@ -181,20 +181,20 @@ public final class TopiaryRaycast {
             }
         }
 
-        private ChunkSection section(int x, int y, int z) {
-            long key = ChunkSectionPos.asLong(x, y, z);
-            ChunkSection section = sections.get(key);
+        private LevelChunkSection section(int x, int y, int z) {
+            long key = SectionPos.asLong(x, y, z);
+            LevelChunkSection section = sections.get(key);
             if (section != null || sections.containsKey(key)) {
                 return section;
             }
-            int index = world.sectionCoordToIndex(y);
-            if (index >= 0 && index < world.countVerticalSections()) {
-                WorldChunk chunk = world.getChunkManager().getWorldChunk(x, z);
+            int index = world.getSectionIndexFromSectionY(y);
+            if (index >= 0 && index < world.getSectionsCount()) {
+                LevelChunk chunk = world.getChunkSource().getChunkNow(x, z);
                 if (chunk != null) {
-                    ChunkSection candidate = chunk.getSection(index);
-                    if (!candidate.isEmpty() && candidate.hasAny(TopiaryRaycast::isOverhangingPlant)) {
+                    LevelChunkSection candidate = chunk.getSection(index);
+                    if (!candidate.hasOnlyAir() && candidate.maybeHas(TopiaryRaycast::isOverhangingPlant)) {
                         section = candidate;
-                        if (!candidate.hasAny(TopiaryRaycast::hasWideOutline)) {
+                        if (!candidate.maybeHas(TopiaryRaycast::hasWideOutline)) {
                             if (verticalSections == null) {
                                 verticalSections = new LongOpenHashSet(4);
                             }
@@ -208,13 +208,13 @@ public final class TopiaryRaycast {
         }
 
         private void testAnchor(int x, int y, int z) {
-            ChunkSection section = section(ChunkSectionPos.getSectionCoord(x), ChunkSectionPos.getSectionCoord(y),
-                ChunkSectionPos.getSectionCoord(z));
+            LevelChunkSection section = section(SectionPos.blockToSectionCoord(x), SectionPos.blockToSectionCoord(y),
+                SectionPos.blockToSectionCoord(z));
             if (section == null) {
                 return;
             }
-            BlockState state = section.getBlockState(ChunkSectionPos.getLocalCoord(x), ChunkSectionPos.getLocalCoord(y),
-                ChunkSectionPos.getLocalCoord(z));
+            BlockState state = section.getBlockState(SectionPos.sectionRelative(x), SectionPos.sectionRelative(y),
+                SectionPos.sectionRelative(z));
             if (!isOverhangingPlant(state)) {
                 return;
             }
@@ -222,9 +222,9 @@ public final class TopiaryRaycast {
             if (tested == null) tested = new LongOpenHashSet();
             if (!tested.add(BlockPos.asLong(x, y, z))) return;
             BlockPos anchor = new BlockPos(x, y, z);
-            BlockHitResult hit = state.getOutlineShape(world, anchor).raycast(start, end, anchor);
+            BlockHitResult hit = state.getShape(world, anchor).clip(from, end, anchor);
             if (hit != null) {
-                double distance = start.squaredDistanceTo(hit.getPos());
+                double distance = from.distanceToSqr(hit.getLocation());
                 if (distance < bestDistance) {
                     bestDistance = distance;
                     best = hit;
@@ -233,7 +233,7 @@ public final class TopiaryRaycast {
         }
     }
 
-    private static boolean inCell(Vec3d point, BlockPos cell) {
+    private static boolean inCell(Vec3 point, BlockPos cell) {
         return point.x >= cell.getX() - CELL_EPSILON && point.x <= cell.getX() + 1.0 + CELL_EPSILON
             && point.y >= cell.getY() - CELL_EPSILON && point.y <= cell.getY() + 1.0 + CELL_EPSILON
             && point.z >= cell.getZ() - CELL_EPSILON && point.z <= cell.getZ() + 1.0 + CELL_EPSILON;

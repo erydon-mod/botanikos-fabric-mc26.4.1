@@ -1,5 +1,5 @@
 plugins {
-    id 'fabric-loom' version '1.6.12'
+    id 'net.fabricmc.fabric-loom' version '1.20.2'
 }
 
 group = maven_group
@@ -24,34 +24,31 @@ repositories {
         forRepository { maven { url = 'https://api.modrinth.com/maven' } }
         filter {
             includeModule('maven.modrinth', 'iris')
-            includeModule('maven.modrinth', 'indium')
         }
     }
 }
 
-apply from: 'gradle/renderer.gradle'
 
 dependencies {
     minecraft "com.mojang:minecraft:${minecraft_version}"
-    mappings "net.fabricmc:yarn:${yarn_mappings}:v2"
-    modImplementation "net.fabricmc:fabric-loader:${loader_version}"
-    modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
+    implementation "net.fabricmc:fabric-loader:${loader_version}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
     // The optional help screen is only loaded through Mod Menu's client entrypoint.
-    modCompileOnly 'com.terraformersmc:modmenu:7.2.2'
+    compileOnly 'com.terraformersmc:modmenu:22.0.0-rc.3'
     // Axiom supplies LuaJ when installed. It is only needed here to compile the optional brush integration.
     compileOnly 'org.luaj:luaj-jse:3.0.1'
-    compileOnly 'maven.modrinth:iris:1.7.6+1.20.1'
+    compileOnly 'maven.modrinth:iris:1.12.5+26.4.1-fabric'
 }
 
 java {
     toolchain {
-        languageVersion = JavaLanguageVersion.of(17)
+        languageVersion = JavaLanguageVersion.of(25)
     }
 }
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
-    options.release = 17
+    options.release = 25
 }
 
 // Derive all layer heights from the authored full block so their surface and blade fallback stay aligned.
@@ -152,26 +149,35 @@ def generateTopiaryModels = tasks.register('generateTopiaryModels') {
 sourceSets.main.resources.srcDir(generateTopiaryModels)
 
 // Use Loader's development class path without starting the game or opening a world.
-def modelTask = { String taskName, String testClass, String details ->
+def modelTask = { String taskName, Object testClass, String details ->
     tasks.register(taskName, JavaExec) {
         group = 'verification'
         description = details
         javaLauncher = javaToolchains.launcherFor(java.toolchain)
         classpath = sourceSets.test.runtimeClasspath
         mainClass = 'com.oliver.botanikos.Launcher'
-        args testClass
+        args(testClass instanceof List ? testClass : [testClass])
         workingDir layout.buildDirectory.dir(taskName)
         doFirst { workingDir.mkdirs() }
     }
 }
 modelTask('benchmarkLawn', 'LawnBenchmark', 'Measure lawn model emission on synthetic terrain using Indigo.')
-def lawnGeometry = modelTask('verifyLawnGeometry', 'LawnGeometryTest', 'Check lawn joins and side clipping.')
-def topiaryGeometry = modelTask('verifyTopiaryGeometry', 'TopiaryGeometryTest', 'Check planted topiary meshes and outlines.')
-def wisteriaGeometry = modelTask('verifyWisteria', 'WisteriaTest', 'Check wisteria placement, joins and rendering cost.')
-def hedgeGeometry = modelTask('verifyHedgeSlopes', 'HedgeSlopeTest', 'Check hedge joins, outlines and texture alignment across slopes.')
-def grassGeometry = modelTask('verifyOrnamentalGrasses', 'OrnamentalGrassTest', 'Check grass and lavender geometry, textures and position-based variation.')
-def ambientSounds = modelTask('verifyAmbientSounds', 'AmbientSoundsTest', 'Check AmbientSounds groups against all registered Botanikos blocks.')
-check.dependsOn(lawnGeometry, topiaryGeometry, wisteriaGeometry, hedgeGeometry, grassGeometry, ambientSounds)
+modelTask('verifyLawnGeometry', 'LawnGeometryTest', 'Check lawn joins and side clipping.')
+modelTask('verifyTopiaryGeometry', 'TopiaryGeometryTest', 'Check planted topiary meshes and outlines.')
+modelTask('verifyWisteria', 'WisteriaTest', 'Check wisteria placement, joins and rendering cost.')
+modelTask('verifyHedgeSlopes', 'HedgeSlopeTest', 'Check hedge joins, outlines and texture alignment across slopes.')
+modelTask('verifyOrnamentalGrasses', 'OrnamentalGrassTest', 'Check grass and lavender geometry, textures and position-based variation.')
+modelTask('verifyAmbientSounds', 'AmbientSoundsTest', 'Check AmbientSounds groups against all registered Botanikos blocks.')
+// Reuse one transformed Minecraft instance for the suite. Individual tasks stay available.
+def gardenSuite = modelTask('verifyGardenModels', [
+    'LawnGeometryTest', 'TopiaryGeometryTest', 'WisteriaTest', 'HedgeSlopeTest',
+    'OrnamentalGrassTest', 'AmbientSoundsTest'
+], 'Run the six garden model checks with one Fabric bootstrap.')
+test {
+    dependsOn gardenSuite
+    // These executable geometry checks are launched through Knot, outside JUnit.
+    failOnNoDiscoveredTests = false
+}
 
 def foliageLighting = tasks.register('verifyFoliageLighting', JavaExec) {
     group = 'verification'
@@ -215,9 +221,12 @@ tasks.register('verifyTopiaryMigration', JavaExec) {
         new File(testWorld, 'server.properties').text = 'server-ip=127.0.0.1\nserver-port=0\n'
     }
     doLast {
-        def cases = new XmlSlurper().parse(report.get().asFile).depthFirst().findAll { it.name() == 'testcase' }
-        def expected = ['migrateacrosschunks', 'ornamentalgrasses', 'selectwisteriaroot', 'slopehedge']
-        if (cases.collect { it.@name.text().tokenize('.').last() }.sort() != expected
+        def cases = new groovy.xml.XmlSlurper().parse(report.get().asFile).depthFirst().findAll { it.name() == 'testcase' }
+        def expected = ['migrate_across_chunks', 'ornamental_grasses', 'select_wisteria_root', 'slope_hedge']
+            .collect { 'botanikos_gametest:topiary_migration_game_test_' + it }
+        // Vanilla also registers its own sentinel in the server suite.
+        expected.add('minecraft:always_pass')
+        if (cases.collect { it.@name.text() }.sort() != expected
                 || cases.any { it.failure.size() || it.error.size() || it.skipped.size() }) {
             throw new GradleException("Unexpected result in ${report.get().asFile}")
         }

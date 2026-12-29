@@ -1,0 +1,96 @@
+{
+  "type": "minecraft:block",
+  "pools": [
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "botanikos:mowed_lawn_layer",
+          "modifier": [
+            {
+              "count": 2,
+              "type": "minecraft:set_count",
+              "condition": {
+                "type": "minecraft:match_block",
+                "blocks": "botanikos:mowed_lawn_layer",
+                "state": {
+                  "layers": "2"
+                }
+              }
+            },
+            {
+              "count": 3,
+              "type": "minecraft:set_count",
+              "condition": {
+                "type": "minecraft:match_block",
+                "blocks": "botanikos:mowed_lawn_layer",
+                "state": {
+                  "layers": "3"
+                }
+              }
+            },
+            {
+              "count": 4,
+              "type": "minecraft:set_count",
+              "condition": {
+                "type": "minecraft:match_block",
+                "blocks": "botanikos:mowed_lawn_layer",
+                "state": {
+                  "layers": "4"
+                }
+              }
+            },
+            {
+              "count": 5,
+              "type": "minecraft:set_count",
+              "condition": {
+                "type": "minecraft:match_block",
+                "blocks": "botanikos:mowed_lawn_layer",
+                "state": {
+                  "layers": "5"
+                }
+              }
+            },
+            {
+              "count": 6,
+              "type": "minecraft:set_count",
+              "condition": {
+                "type": "minecraft:match_block",
+                "blocks": "botanikos:mowed_lawn_layer",
+                "state": {
+                  "layers": "6"
+                }
+              }
+            },
+            {
+              "count": 7,
+              "type": "minecraft:set_count",
+              "condition": {
+                "type": "minecraft:match_block",
+                "blocks": "botanikos:mowed_lawn_layer",
+                "state": {
+                  "layers": "7"
+                }
+              }
+            },
+            {
+              "count": 8,
+              "type": "minecraft:set_count",
+              "condition": {
+                "type": "minecraft:match_block",
+                "blocks": "botanikos:mowed_lawn_layer",
+                "state": {
+                  "layers": "8"
+                }
+              }
+            },
+            {
+              "type": "minecraft:explosion_decay"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

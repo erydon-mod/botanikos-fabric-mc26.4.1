@@ -2,9 +2,9 @@ package com.oliver.botanikos;
 
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
-import net.minecraft.util.shape.VoxelShape;
-import net.minecraft.util.shape.VoxelShapes;
-import net.minecraft.util.function.BooleanBiFunction;
+import net.minecraft.world.phys.shapes.VoxelShape;
+import net.minecraft.world.phys.shapes.Shapes;
+import net.minecraft.world.phys.shapes.BooleanOp;
 
 final class TopiaryShapes {
     private static final int SLICES = 8;
@@ -40,10 +40,10 @@ final class TopiaryShapes {
         double center = size * 0.5;
         double stemRadius = TopiaryDimensions.stemBaseRadius(size) * 1.12;
         VoxelShape plant = form == TopiaryForm.BALL ? ASSEMBLED[size - 1] : assemble(size, build(form, size));
-        VoxelShape extended = VoxelShapes.union(plant, VoxelShapes.cuboid(center - stemRadius,
+        VoxelShape extended = Shapes.or(plant, Shapes.box(center - stemRadius,
             -TopiaryDimensions.STEM_EXTENSION, center - stemRadius, center + stemRadius, 0.0, center + stemRadius));
         for (int layer = 1; layer <= shapes.length; layer++) {
-            shapes[layer - 1] = extended.offset(horizontal, TopiaryDimensions.anchorVerticalOffset(layer), horizontal);
+            shapes[layer - 1] = extended.move(horizontal, TopiaryDimensions.anchorVerticalOffset(layer), horizontal);
         }
         return shapes;
     }
@@ -51,18 +51,18 @@ final class TopiaryShapes {
     private static VoxelShape[] wholeShapes(int size) {
         VoxelShape shape = ASSEMBLED[size - 1];
         if (size == 3) {
-            return new VoxelShape[]{shape.offset(-1, 0, -1)};
+            return new VoxelShape[]{shape.move(-1, 0, -1)};
         }
-        return new VoxelShape[]{shape, shape.offset(-1, 0, 0), shape.offset(0, 0, -1), shape.offset(-1, 0, -1)};
+        return new VoxelShape[]{shape, shape.move(-1, 0, 0), shape.move(0, 0, -1), shape.move(-1, 0, -1)};
     }
 
     private static VoxelShape assemble(int size, VoxelShape[] parts) {
-        VoxelShape shape = VoxelShapes.empty();
+        VoxelShape shape = Shapes.empty();
         for (int part = 0; part < size * size * size; part++) {
-            shape = VoxelShapes.combine(shape, parts[part].offset(part % size, part / (size * size),
-                part / size % size), BooleanBiFunction.OR);
+            shape = Shapes.joinUnoptimized(shape, parts[part].move(part % size, part / (size * size),
+                part / size % size), BooleanOp.OR);
         }
-        return shape.simplify();
+        return shape.optimize();
     }
 
     private static VoxelShape[] build(TopiaryForm form, int size) {
@@ -78,7 +78,7 @@ final class TopiaryShapes {
             int cellZ = part / size % size;
             VoxelShape shape = cellY == 0
                 ? stem(center, stemRadius, TopiaryDimensions.stemTop(size), cellX, cellZ)
-                : VoxelShapes.empty();
+                : Shapes.empty();
             double centerX = (center - cellX) * SLICES - 0.5;
 
             for (int y = 0; y < SLICES; y++) {
@@ -101,7 +101,7 @@ final class TopiaryShapes {
                     int start = Math.max(0, (int) Math.ceil(centerX - reach));
                     int end = Math.min(SLICES, (int) Math.floor(centerX + reach) + 1);
                     if (start < end) {
-                        shape = VoxelShapes.union(shape, VoxelShapes.cuboid(start * SLICE, bottom,
+                        shape = Shapes.or(shape, Shapes.box(start * SLICE, bottom,
                             z * SLICE, end * SLICE, top, (z + 1) * SLICE));
                     }
                 }
@@ -116,7 +116,7 @@ final class TopiaryShapes {
         double east = Math.min(1.0, center + radius - cellX);
         double north = Math.max(0.0, center - radius - cellZ);
         double south = Math.min(1.0, center + radius - cellZ);
-        return west < east && north < south ? VoxelShapes.cuboid(west, 0.0, north, east, height, south)
-            : VoxelShapes.empty();
+        return west < east && north < south ? Shapes.box(west, 0.0, north, east, height, south)
+            : Shapes.empty();
     }
 }

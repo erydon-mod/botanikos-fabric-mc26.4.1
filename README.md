@@ -1,8 +1,8 @@
-# ERYDON Botanikos 1.0.16
+# ERYDON Botanikos 1.0.17
 
 ![Animated Botanikos logo](docs/branding/botanikos-logo.gif)
 
-Botanikos adds lavender, ornamental grasses, climbing wisteria, boxwood and yew hedges, clipped topiary and directional lawns to Fabric on Minecraft 1.20.1. Look for the animated **B** on the **ERYDON Botanikos** Creative tab. All eighteen items are also in **Natural Blocks**.
+Botanikos adds lavender, ornamental grasses, climbing wisteria, boxwood and yew hedges, clipped topiary and directional lawns to Fabric on Minecraft 26.4.1. Look for the animated **B** on the **ERYDON Botanikos** Creative tab. All eighteen items are also in **Natural Blocks**.
 
 If you use Mod Menu, select **ERYDON Botanikos** and open its configuration screen. The Botanikos plaque appears above links to this guide and the issue tracker. Earlier builds use **Botanikos** in both Mod Menu and Creative.
 
@@ -105,15 +105,11 @@ Grass and lavender can contribute to insect sounds. Forest ambience also needs n
 
 ## Install and play
 
-Use Minecraft 1.20.1 with Java 17 or later, Fabric Loader 0.16.10 or later and Fabric API 0.92.11+1.20.1 or later for this Minecraft version. Put the Botanikos JAR in the profile’s `mods` folder. For multiplayer, install Botanikos on the server and each client.
+Use Minecraft 26.4.1 with Java 25 or later, Fabric Loader 0.20.1 or later and Fabric API 0.170.1+26.4.1 or later for this Minecraft version. Put the Botanikos JAR in the profile’s `mods` folder. For multiplayer, install Botanikos on the server and each client.
 
-Plain Fabric uses Indigo from Fabric API. For Sodium 0.5.13, builds from this
-source include Indium 1.0.36 for Minecraft 1.20.1. Fabric Loader selects one
-compatible copy, even with multiple Collection mods. You can keep an existing
-working Indium installation. If your older build lacks the bridge, install
-[Indium 1.0.36](https://modrinth.com/mod/indium/version/nQHYSjxO) alongside
-Sodium on the client and restart. For plain Fabric, remove standalone Indium
-along with Sodium and its add-ons. Iris and shaders are optional.
+Plain Fabric uses Indigo from Fabric API. If you use Sodium, install a 26.4.1
+build with Fabric renderer support. Remove
+Indium before upgrading. Iris and shaders are optional.
 Axiom and Mod Menu are optional. Lawn slopes, hedge joins, wisteria and
 varied planting depend on the renderer.
 
@@ -123,7 +119,7 @@ See the [release notes](CHANGELOG.md). To [report a problem](https://github.com/
 
 ## Build and check
 
-To build from source, use Java 17 and run `gradlew.bat build` on Windows or `./gradlew build` on other platforms. The installable JAR is in `build/libs`.
+To build from source, use Java 25 and run `gradlew.bat build` on Windows or `./gradlew build` on other platforms. The installable JAR is in `build/libs`.
 
 The build checks wisteria connections and mesh reuse, topiary meshes and selection outlines, lawn height pairs, corners, stacked joins and the supported foliage lighting calls. Run `gradlew.bat verifyWisteria` for a breakdown of the geometry used in sample vine layouts. Run `gradlew.bat benchmarkLawn` separately to measure the CPU time and geometry used to build eight sample lawns. See the [lawn performance audit](docs/lawn-performance.md) for the comparison of 0.1.12 and 0.1.13.
 

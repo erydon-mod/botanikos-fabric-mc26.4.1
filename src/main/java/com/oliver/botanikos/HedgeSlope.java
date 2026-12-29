@@ -3,12 +3,12 @@ package com.oliver.botanikos;
 import static com.oliver.botanikos.BoxEdgingFootprint.*;
 
 /** One signed nibble per side, in eighths of a block. A join takes half the rise on each side. */
-record HedgeSlope(int mask, long rise, int lowerMask, long lowerRise, boolean stretch) {
+record HedgeSlope(int mask, long rise, int lowerMask, long lowerRise, boolean expandTowards) {
     static final HedgeSlope FLAT = new HedgeSlope(0, 0, 0, 0, false);
 
-    static HedgeSlope of(int mask, long rise, int below, long belowRise, boolean stretch) {
-        if ((rise | belowRise) == 0 && !stretch) return FLAT;
-        return new HedgeSlope(mask, rise, below, belowRise, stretch);
+    static HedgeSlope of(int mask, long rise, int below, long belowRise, boolean expandTowards) {
+        if ((rise | belowRise) == 0 && !expandTowards) return FLAT;
+        return new HedgeSlope(mask, rise, below, belowRise, expandTowards);
     }
 
     static int pack(int north, int east, int south, int west) {
@@ -19,18 +19,18 @@ record HedgeSlope(int mask, long rise, int lowerMask, long lowerRise, boolean st
         return (int) (packed << (60 - 4 * side) >> 60);
     }
 
-    float height(float x, float y, float z, float offset) {
-        if (this == FLAT) return y + offset;
+    float height(float x, float y, float z, float move) {
+        if (this == FLAT) return y + move;
         float top = tilt(mask, rise, x, z);
         if (y < .5f) {
             // The foot goes into the high bank, never above the low bank. Between stacked
             // pieces follow the rim below, including where a branch ends partway up.
             float foot = lowerMask < 0 ? Math.min(0, top * 2)
                 : lowerRise == rise && lowerMask == mask ? top : tilt(lowerMask, lowerRise, x, z);
-            return Math.max(-1, y + offset + foot + 2 * y * (top - foot));
+            return Math.max(-1, y + move + foot + 2 * y * (top - foot));
         }
         // Older stacks can still have a full-height upper piece on a sunken base.
-        return y + (offset + top) * (stretch ? 2 - 2 * y : 1);
+        return y + (move + top) * (expandTowards ? 2 - 2 * y : 1);
     }
 
     private static float tilt(int mask, long rise, float x, float z) {

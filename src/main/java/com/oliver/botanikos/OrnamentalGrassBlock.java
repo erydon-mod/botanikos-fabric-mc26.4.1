@@ -1,44 +1,42 @@
 package com.oliver.botanikos;
 
 import java.util.List;
-import net.minecraft.block.Block;
-import net.minecraft.block.BlockState;
-import net.minecraft.block.ShapeContext;
-import net.minecraft.client.item.TooltipContext;
-import net.minecraft.entity.player.PlayerEntity;
-import net.minecraft.item.ItemPlacementContext;
-import net.minecraft.item.ItemStack;
-import net.minecraft.state.StateManager;
-import net.minecraft.state.property.IntProperty;
-import net.minecraft.state.property.Properties;
-import net.minecraft.text.Text;
-import net.minecraft.util.ActionResult;
-import net.minecraft.util.Formatting;
-import net.minecraft.util.Hand;
-import net.minecraft.util.hit.BlockHitResult;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.Direction;
-import net.minecraft.util.shape.VoxelShape;
-import net.minecraft.util.shape.VoxelShapes;
-import net.minecraft.world.BlockView;
-import net.minecraft.world.World;
-import net.minecraft.world.WorldAccess;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.context.BlockPlaceContext;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.state.StateDefinition;
+import net.minecraft.world.level.block.state.properties.IntegerProperty;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.ChatFormatting;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.phys.shapes.VoxelShape;
+import net.minecraft.world.phys.shapes.Shapes;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.Level;
 
 /** One planting block owns the entire clump, including the overhanging leaves and plumes. */
-public final class OrnamentalGrassBlock extends Block {
-    public static final IntProperty SIZE = IntProperty.of("size", 1, 3);
-    public static final IntProperty LAYERS = Properties.LAYERS;
+public final class OrnamentalGrassBlock extends Block implements GardenTips {
+    public static final IntegerProperty SIZE = IntegerProperty.create("size", 1, 3);
+    public static final IntegerProperty LAYERS = BlockStateProperties.LAYERS;
     private final OrnamentalGrass grass;
     private final VoxelShape[][] outlines = new VoxelShape[3][8];
 
-    OrnamentalGrassBlock(Settings settings, OrnamentalGrass grass) {
-        super(settings);
+    OrnamentalGrassBlock(Properties properties, OrnamentalGrass grass) {
+        super(properties);
         this.grass = grass;
-        setDefaultState(getDefaultState().with(SIZE, 2).with(LAYERS, 8));
+        registerDefaultState(defaultBlockState().setValue(SIZE, 2).setValue(LAYERS, 8));
         for (int size = 1; size <= 3; size++) {
             VoxelShape shape = outline(size);
             for (int layers = 1; layers <= 8; layers++) {
-                outlines[size - 1][layers - 1] = shape.offset(0, PlantingSurface.verticalOffset(layers), 0);
+                outlines[size - 1][layers - 1] = shape.move(0, PlantingSurface.verticalOffset(layers), 0);
             }
         }
     }
@@ -48,59 +46,58 @@ public final class OrnamentalGrassBlock extends Block {
     }
 
     public static float verticalOffset(BlockState state) {
-        return PlantingSurface.verticalOffset(state.get(LAYERS));
+        return PlantingSurface.verticalOffset(state.getValue(LAYERS));
     }
 
     @Override
-    protected void appendProperties(StateManager.Builder<Block, BlockState> builder) {
+    protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
         builder.add(SIZE, LAYERS);
     }
 
     @Override
-    public BlockState getPlacementState(ItemPlacementContext context) {
-        BlockPos pos = context.getBlockPos();
-        World world = context.getWorld();
-        BlockState state = getDefaultState().with(LAYERS, PlantingSurface.layersUnder(world, pos));
-        return pos.getY() + verticalOffset(state) + grass.height(state.get(SIZE)) <= world.getTopY() ? state : null;
+    public BlockState getStateForPlacement(BlockPlaceContext context) {
+        BlockPos pos = context.getClickedPos();
+        Level world = context.getLevel();
+        BlockState state = defaultBlockState().setValue(LAYERS, PlantingSurface.layersUnder(world, pos));
+        return pos.getY() + verticalOffset(state) + grass.height(state.getValue(SIZE)) <= (world.getMaxY() + 1) ? state : null;
     }
 
     @Override
-    public BlockState getStateForNeighborUpdate(BlockState state, Direction direction, BlockState neighbor,
-                                                WorldAccess world, BlockPos pos, BlockPos neighborPos) {
+    public BlockState updateShape(BlockState state, net.minecraft.world.level.LevelReader world, net.minecraft.world.level.ScheduledTickAccess ticks,
+                                  BlockPos pos, Direction direction, BlockPos neighborPos, BlockState neighbor, net.minecraft.util.RandomSource random) {
         return direction == Direction.DOWN
-            ? state.with(LAYERS, PlantingSurface.layersAt(world, neighborPos, neighbor)) : state;
+            ? state.setValue(LAYERS, PlantingSurface.layersAt(world, neighborPos, neighbor)) : state;
     }
 
     @Override
-    public ActionResult onUse(BlockState state, World world, BlockPos pos, PlayerEntity player, Hand hand,
+    public InteractionResult useItemOn(ItemStack heldStack, BlockState state, Level world, BlockPos pos, Player player, InteractionHand hand,
                               BlockHitResult hit) {
-        if (!player.getStackInHand(hand).isOf(asItem())) {
-            return ActionResult.PASS;
+        if (!heldStack.is(asItem())) {
+            return InteractionResult.TRY_WITH_EMPTY_HAND;
         }
-        if (!world.isClient && player.canModifyAt(world, pos)) {
-            int next = state.get(SIZE) % 3 + 1;
-            float room = world.getTopY() - pos.getY() - verticalOffset(state);
+        if (world instanceof net.minecraft.server.level.ServerLevel server && player.mayInteract(server, pos)) {
+            int next = state.getValue(SIZE) % 3 + 1;
+            float room = (world.getMaxY() + 1) - pos.getY() - verticalOffset(state);
             if (grass.height(next) > room) next = 1;
             if (grass.height(next) <= room) {
-                world.setBlockState(pos, state.with(SIZE, next), Block.NOTIFY_ALL);
+                world.setBlock(pos, state.setValue(SIZE, next), Block.UPDATE_ALL);
             }
         }
-        return ActionResult.success(world.isClient);
+        return InteractionResult.SUCCESS;
     }
 
-    @Override
-    public void appendTooltip(ItemStack stack, BlockView world, List<Text> tooltip, TooltipContext context) {
+    public void addGardenTips(List<Component> tooltip) {
         String key = grass.isLavender() ? "tooltip.botanikos.lavender.resize" : "tooltip.botanikos.grass.resize";
-        tooltip.add(Text.translatable(key).formatted(Formatting.GRAY));
+        tooltip.add(Component.translatable(key).withStyle(ChatFormatting.GRAY));
     }
 
     @Override
-    public VoxelShape getOutlineShape(BlockState state, BlockView world, BlockPos pos, ShapeContext context) {
-        return outlines[state.get(SIZE) - 1][state.get(LAYERS) - 1];
+    public VoxelShape getShape(BlockState state, BlockGetter world, BlockPos pos, CollisionContext context) {
+        return outlines[state.getValue(SIZE) - 1][state.getValue(LAYERS) - 1];
     }
 
     @Override
-    public float getAmbientOcclusionLightLevel(BlockState state, BlockView world, BlockPos pos) {
+    public float getShadeBrightness(BlockState state, BlockGetter world, BlockPos pos) {
         return 1.0f;
     }
 
@@ -109,7 +106,7 @@ public final class OrnamentalGrassBlock extends Block {
         double radius = Math.min(1.375, grass.width(size) * .38);
         double h = grass.height(size);
         double plume = radius * (grass == OrnamentalGrass.REED || grass.isLavender() ? .84 : .68);
-        return VoxelShapes.union(
+        return Shapes.or(
             tier(0, .13 * h, radius * .55),
             tier(.13 * h, .45 * h, radius),
             tier(.45 * h, .64 * h, radius * .86),
@@ -119,8 +116,8 @@ public final class OrnamentalGrassBlock extends Block {
 
     private static VoxelShape tier(double y0, double y1, double r) {
         double inner = r * .66;
-        return VoxelShapes.union(
-            VoxelShapes.cuboid(.5 - inner, y0, .5 - r, .5 + inner, y1, .5 + r),
-            VoxelShapes.cuboid(.5 - r, y0, .5 - inner, .5 + r, y1, .5 + inner));
+        return Shapes.or(
+            Shapes.box(.5 - inner, y0, .5 - r, .5 + inner, y1, .5 + r),
+            Shapes.box(.5 - r, y0, .5 - inner, .5 + r, y1, .5 + inner));
     }
 }

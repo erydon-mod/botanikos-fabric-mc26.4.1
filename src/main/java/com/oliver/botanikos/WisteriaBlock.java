@@ -3,29 +3,28 @@ package com.oliver.botanikos;
 import com.google.common.cache.CacheBuilder;
 import java.util.List;
 import java.util.Map;
-import net.minecraft.block.Block;
-import net.minecraft.block.BlockState;
-import net.minecraft.block.ShapeContext;
-import net.minecraft.client.item.TooltipContext;
-import net.minecraft.entity.player.PlayerEntity;
-import net.minecraft.item.ItemStack;
-import net.minecraft.state.StateManager;
-import net.minecraft.state.property.EnumProperty;
-import net.minecraft.text.Text;
-import net.minecraft.util.ActionResult;
-import net.minecraft.util.Formatting;
-import net.minecraft.util.Hand;
-import net.minecraft.util.StringIdentifiable;
-import net.minecraft.util.hit.BlockHitResult;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.Direction;
-import net.minecraft.util.shape.VoxelShape;
-import net.minecraft.util.shape.VoxelShapes;
-import net.minecraft.world.BlockView;
-import net.minecraft.world.World;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.state.StateDefinition;
+import net.minecraft.world.level.block.state.properties.EnumProperty;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.ChatFormatting;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.util.StringRepresentable;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.phys.shapes.VoxelShape;
+import net.minecraft.world.phys.shapes.Shapes;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.Level;
 
-final class WisteriaBlock extends Block {
-    enum Growth implements StringIdentifiable {
+final class WisteriaBlock extends Block implements GardenTips {
+    enum Growth implements StringRepresentable {
         AUTO("auto"), STEM("stem"), CANOPY("canopy");
 
         private final String name;
@@ -35,47 +34,47 @@ final class WisteriaBlock extends Block {
         }
 
         @Override
-        public String asString() {
+        public String getSerializedName() {
             return name;
         }
     }
 
     // Keep distinct model IDs in the blockstate JSON so a training change invalidates the chunk mesh.
-    static final EnumProperty<Growth> GROWTH = EnumProperty.of("growth", Growth.class);
-    private static final Direction[] DIRECTIONS = {
+    static final EnumProperty<Growth> GROWTH = EnumProperty.create("growth", Growth.class);
+    private static final Direction[] UPDATE_SHAPE_ORDER = {
         Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST, Direction.UP, Direction.DOWN
     };
     private static final Map<Layout, VoxelShape> OUTLINES =
         CacheBuilder.newBuilder().maximumSize(192).<Layout, VoxelShape>build().asMap();
 
-    WisteriaBlock(Settings settings) {
-        super(settings);
-        setDefaultState(getDefaultState().with(GROWTH, Growth.AUTO));
+    WisteriaBlock(Properties properties) {
+        super(properties);
+        registerDefaultState(defaultBlockState().setValue(GROWTH, Growth.AUTO));
     }
 
     @Override
-    protected void appendProperties(StateManager.Builder<Block, BlockState> builder) {
+    protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
         builder.add(GROWTH);
     }
 
     // Only inspect the immediate neighbourhood, even after a large paste with updates disabled.
-    static Layout survey(BlockState state, BlockView world, BlockPos pos) {
+    static Layout survey(BlockState state, BlockGetter world, BlockPos pos) {
         return survey(state, world, pos, true);
     }
 
-    private static Layout survey(BlockState state, BlockView world, BlockPos pos, boolean includeTiers) {
+    private static Layout survey(BlockState state, BlockGetter world, BlockPos pos, boolean includeTiers) {
         int links = 0, solid = 0, layers = 8;
         Growth above = null, below = null;
-        BlockPos.Mutable cursor = new BlockPos.Mutable();
-        for (int i = 0; i < DIRECTIONS.length; i++) {
-            Direction direction = DIRECTIONS[i];
-            BlockState neighbor = PlantingSurface.outlineNeighbor(world, cursor.set(pos, direction));
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        for (int i = 0; i < UPDATE_SHAPE_ORDER.length; i++) {
+            Direction direction = UPDATE_SHAPE_ORDER[i];
+            BlockState neighbor = PlantingSurface.outlineNeighbor(world, cursor.setWithOffset(pos, direction));
             if (neighbor.getBlock() instanceof WisteriaBlock) {
                 links |= 1 << i;
                 if (direction == Direction.UP) {
-                    above = neighbor.get(GROWTH);
+                    above = neighbor.getValue(GROWTH);
                 } else if (direction == Direction.DOWN) {
-                    below = neighbor.get(GROWTH);
+                    below = neighbor.getValue(GROWTH);
                 }
             } else if (!neighbor.isAir()) {
                 boolean ground = direction == Direction.DOWN;
@@ -83,12 +82,12 @@ final class WisteriaBlock extends Block {
                     layers = PlantingSurface.layersAt(world, cursor, neighbor);
                 }
                 if ((ground && (layers != 8 || LawnSlope.isFullWidthLayer(world, cursor, neighbor)))
-                    || neighbor.isSideSolidFullSquare(world, cursor, direction.getOpposite())) {
+                    || neighbor.isFaceSturdy(world, cursor, direction.getOpposite())) {
                     solid |= 1 << i;
                 }
             }
         }
-        Growth growth = state.get(GROWTH);
+        Growth growth = state.getValue(GROWTH);
         boolean canopy = switch (growth) {
             case AUTO -> (links & WisteriaMesh.UP) == 0 || (links & WisteriaMesh.SIDES) != 0;
             case STEM -> false;
@@ -111,7 +110,7 @@ final class WisteriaBlock extends Block {
 
     // A pair of parallel branches forms one canopy. A support post underneath a single
     // span doesn't. Both pieces inspect the same shared edge, irrespective of flower colour.
-    private static boolean continuesRow(BlockView world, BlockPos pos, BlockPos.Mutable cursor, int links,
+    private static boolean continuesRow(BlockGetter world, BlockPos pos, BlockPos.MutableBlockPos cursor, int links,
                                         Growth growth, Growth other, int dy) {
         if (other == null || other == Growth.STEM) {
             return false;
@@ -120,7 +119,7 @@ final class WisteriaBlock extends Block {
             return true;
         }
         for (int bits = links & WisteriaMesh.SIDES; bits != 0; bits &= bits - 1) {
-            cursor.set(pos, DIRECTIONS[Integer.numberOfTrailingZeros(bits)]).move(0, dy, 0);
+            cursor.setWithOffset(pos, UPDATE_SHAPE_ORDER[Integer.numberOfTrailingZeros(bits)]).move(0, dy, 0);
             if (PlantingSurface.outlineNeighbor(world, cursor).getBlock() instanceof WisteriaBlock) {
                 return true;
             }
@@ -129,13 +128,13 @@ final class WisteriaBlock extends Block {
     }
 
     // The two halves of a stem bend towards a wall only if it continues across their joint.
-    private static int sharedWalls(BlockView world, BlockPos pos, BlockPos.Mutable cursor, int walls, int dy) {
+    private static int sharedWalls(BlockGetter world, BlockPos pos, BlockPos.MutableBlockPos cursor, int walls, int dy) {
         int shared = 0;
         for (int bits = walls; bits != 0; bits &= bits - 1) {
             int i = Integer.numberOfTrailingZeros(bits);
-            Direction side = DIRECTIONS[i];
-            cursor.set(pos, side).move(0, dy, 0);
-            if (PlantingSurface.outlineNeighbor(world, cursor).isSideSolidFullSquare(world, cursor, side.getOpposite())) {
+            Direction side = UPDATE_SHAPE_ORDER[i];
+            cursor.setWithOffset(pos, side).move(0, dy, 0);
+            if (PlantingSurface.outlineNeighbor(world, cursor).isFaceSturdy(world, cursor, side.getOpposite())) {
                 shared |= 1 << i;
             }
         }
@@ -153,7 +152,7 @@ final class WisteriaBlock extends Block {
     }
 
     @Override
-    public VoxelShape getOutlineShape(BlockState state, BlockView world, BlockPos pos, ShapeContext context) {
+    public VoxelShape getShape(BlockState state, BlockGetter world, BlockPos pos, CollisionContext context) {
         // Neighbouring rows only affect the foliage, so picking can skip those checks.
         Layout key = survey(state, world, pos, false);
         return OUTLINES.computeIfAbsent(key, WisteriaBlock::outline);
@@ -162,62 +161,61 @@ final class WisteriaBlock extends Block {
     private static VoxelShape outline(Layout layout) {
         int key = layout.links | layout.solid;
         boolean canopy = layout.canopy;
-        var offset = WisteriaMesh.wallOffset(layout.solid);
-        double x = Math.round(8 + 16 * offset.x()), z = Math.round(8 + 16 * offset.z());
-        VoxelShape shape = canopy ? createCuboidShape(1, 5, 1, 15, 15.5, 15)
-            : createCuboidShape(x - 3, 10, z - 3, x + 3, 14, z + 3);
+        var move = WisteriaMesh.wallOffset(layout.solid);
+        double x = Math.round(8 + 16 * move.x()), z = Math.round(8 + 16 * move.z());
+        VoxelShape shape = canopy ? box(1, 5, 1, 15, 15.5, 15)
+            : box(x - 3, 10, z - 3, x + 3, 14, z + 3);
         if (WisteriaMesh.rooted(layout.links, layout.solid)) {
             var foot = WisteriaMesh.wallOffset(layout.bottomWall);
-            shape = VoxelShapes.union(shape, createCuboidShape(x - 3, 4, z - 3, x + 3, 12, z + 3),
+            shape = Shapes.or(shape, box(x - 3, 4, z - 3, x + 3, 12, z + 3),
                 joint(x, z, foot, (layout.layers - 8) * 2, 5));
         }
         if ((key & WisteriaMesh.UP) != 0) {
-            shape = VoxelShapes.union(shape, joint(x, z, WisteriaMesh.wallOffset(layout.topWall), 12, 16));
+            shape = Shapes.or(shape, joint(x, z, WisteriaMesh.wallOffset(layout.topWall), 12, 16));
         }
         double min = canopy ? 2 : 6, max = 16 - min;
         for (int i = 0; i < 4; i++) {
             if ((layout.solid & 1 << i) != 0) {
-                shape = VoxelShapes.union(shape, switch (DIRECTIONS[i]) {
-                    case NORTH -> createCuboidShape(x - 2, 10, 0, x + 2, 14, z);
-                    case EAST -> createCuboidShape(x, 10, z - 2, 16, 14, z + 2);
-                    case SOUTH -> createCuboidShape(x - 2, 10, z, x + 2, 14, 16);
-                    default -> createCuboidShape(0, 10, z - 2, x, 14, z + 2);
+                shape = Shapes.or(shape, switch (UPDATE_SHAPE_ORDER[i]) {
+                    case NORTH -> box(x - 2, 10, 0, x + 2, 14, z);
+                    case EAST -> box(x, 10, z - 2, 16, 14, z + 2);
+                    case SOUTH -> box(x - 2, 10, z, x + 2, 14, 16);
+                    default -> box(0, 10, z - 2, x, 14, z + 2);
                 });
             } else if ((layout.links & 1 << i) != 0) {
-                shape = VoxelShapes.union(shape, switch (DIRECTIONS[i]) {
-                    case NORTH -> createCuboidShape(min, 10, 0, max, 14, 8);
-                    case EAST -> createCuboidShape(8, 10, min, 16, 14, max);
-                    case SOUTH -> createCuboidShape(min, 10, 8, max, 14, 16);
-                    default -> createCuboidShape(0, 10, min, 8, 14, max);
+                shape = Shapes.or(shape, switch (UPDATE_SHAPE_ORDER[i]) {
+                    case NORTH -> box(min, 10, 0, max, 14, 8);
+                    case EAST -> box(8, 10, min, 16, 14, max);
+                    case SOUTH -> box(min, 10, 8, max, 14, 16);
+                    default -> box(0, 10, min, 8, 14, max);
                 });
             }
         }
         return shape;
     }
 
-    private static VoxelShape joint(double x, double z, TopiaryMesh.Vec offset, double base, double top) {
-        double endX = Math.round(8 + offset.x() * 16), endZ = Math.round(8 + offset.z() * 16);
-        return createCuboidShape(Math.min(x, endX) - 3, base, Math.min(z, endZ) - 3,
+    private static VoxelShape joint(double x, double z, TopiaryMesh.Vec move, double base, double top) {
+        double endX = Math.round(8 + move.x() * 16), endZ = Math.round(8 + move.z() * 16);
+        return box(Math.min(x, endX) - 3, base, Math.min(z, endZ) - 3,
             Math.max(x, endX) + 3, top, Math.max(z, endZ) + 3);
     }
 
     @Override
-    public ActionResult onUse(BlockState state, World world, BlockPos pos, PlayerEntity player, Hand hand,
+    public InteractionResult useItemOn(ItemStack heldStack, BlockState state, Level world, BlockPos pos, Player player, InteractionHand hand,
                               BlockHitResult hit) {
-        if (hand != Hand.MAIN_HAND || !player.getStackInHand(hand).isEmpty() || player.isSneaking()) {
-            return ActionResult.PASS;
+        if (hand != InteractionHand.MAIN_HAND || !heldStack.isEmpty() || player.isShiftKeyDown()) {
+            return InteractionResult.TRY_WITH_EMPTY_HAND;
         }
-        if (!world.isClient && player.canModifyAt(world, pos)) {
+        if (world instanceof net.minecraft.server.level.ServerLevel server && player.mayInteract(server, pos)) {
             BlockState next = state.cycle(GROWTH);
-            world.setBlockState(pos, next, Block.NOTIFY_ALL);
-            player.sendMessage(Text.translatable("message.botanikos.wisteria." + next.get(GROWTH).asString()), true);
+            world.setBlock(pos, next, Block.UPDATE_ALL);
+            player.sendOverlayMessage(Component.translatable("message.botanikos.wisteria." + next.getValue(GROWTH).getSerializedName()));
         }
-        return ActionResult.success(world.isClient);
+        return InteractionResult.SUCCESS;
     }
 
-    @Override
-    public void appendTooltip(ItemStack stack, BlockView world, List<Text> tooltip, TooltipContext context) {
-        tooltip.add(Text.translatable("tooltip.botanikos.wisteria").formatted(Formatting.GRAY));
-        tooltip.add(Text.translatable("tooltip.botanikos.wisteria.train").formatted(Formatting.GRAY));
+    public void addGardenTips(List<Component> tooltip) {
+        tooltip.add(Component.translatable("tooltip.botanikos.wisteria").withStyle(ChatFormatting.GRAY));
+        tooltip.add(Component.translatable("tooltip.botanikos.wisteria.train").withStyle(ChatFormatting.GRAY));
     }
 }

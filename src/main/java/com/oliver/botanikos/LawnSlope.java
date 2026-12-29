@@ -1,16 +1,16 @@
 package com.oliver.botanikos;
 
-import net.minecraft.block.Block;
-import net.minecraft.block.BlockState;
-import net.minecraft.block.Blocks;
-import net.minecraft.block.enums.SlabType;
-import net.minecraft.registry.RegistryKeys;
-import net.minecraft.registry.tag.TagKey;
-import net.minecraft.state.property.Properties;
-import net.minecraft.util.Identifier;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.Direction;
-import net.minecraft.world.BlockView;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.properties.SlabType;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.tags.TagKey;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.resources.Identifier;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.BlockGetter;
 
 final class LawnSlope {
     static final int NORTH = 1;
@@ -60,14 +60,14 @@ final class LawnSlope {
         }
     }
 
-    static Survey survey(BlockView view, BlockPos pos, int layers, BlockState above) {
-        BlockPos.Mutable cursor = new BlockPos.Mutable();
-        boolean covered = above != null && coversSurface(view, cursor.set(pos, Direction.UP), above);
+    static Survey survey(BlockGetter view, BlockPos pos, int layers, BlockState above) {
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        boolean covered = above != null && coversSurface(view, cursor.setWithOffset(pos, Direction.UP), above);
         int hidden = 0;
         long columns = 0;
         int mask = 0;
         for (int i = 0; i < 4; i++) {
-            int side = sample(view, cursor.set(pos, SIDES[i]), layers, !covered);
+            int side = sample(view, cursor.setWithOffset(pos, SIDES[i]), layers, !covered);
             if ((side & LAWN_BASE) != 0 && (side & HEIGHT) >= layers) {
                 hidden |= NORTH << i;
             }
@@ -93,11 +93,11 @@ final class LawnSlope {
         return (int) (columns >>> (index * 8)) & 255;
     }
 
-    private static int sample(BlockView view, BlockPos.Mutable cursor, int layers, boolean exposed) {
+    private static int sample(BlockGetter view, BlockPos.MutableBlockPos cursor, int layers, boolean exposed) {
         BlockState state = view.getBlockState(cursor);
         boolean lawn = state.getBlock() instanceof MowedLawnBlock;
         int height = surfaceLayers(view, cursor, state);
-        if (height == 0 && state.contains(Properties.SLAB_TYPE) && state.get(Properties.SLAB_TYPE) == SlabType.TOP) {
+        if (height == 0 && state.hasProperty(BlockStateProperties.SLAB_TYPE) && state.getValue(BlockStateProperties.SLAB_TYPE) == SlabType.TOP) {
             return TOP_SLAB;
         }
         int flags = lawn ? LAWN_BASE | LAWN_TOP : 0;
@@ -159,7 +159,7 @@ final class LawnSlope {
         return (column & LAWN_TOP) == 0 ? 0 : column & HEIGHT;
     }
 
-    static float offset(int mask, int bit, float downScale) {
+    static float relative(int mask, int bit, float downScale) {
         return (mask & bit) != 0 ? -STEP_HEIGHT * downScale : (mask & (bit << 8)) != 0 ? STEP_HEIGHT : 0;
     }
 
@@ -173,59 +173,59 @@ final class LawnSlope {
         float fx = 1 - Math.max(0, dx) / INSET;
         float fz = 1 - Math.max(0, dz) / INSET;
         if (dx >= INSET) {
-            return dz >= INSET ? 0 : fz * offset(mask, zSide, downScale);
+            return dz >= INSET ? 0 : fz * relative(mask, zSide, downScale);
         }
-        float sx = offset(mask, xSide, downScale);
+        float sx = relative(mask, xSide, downScale);
         if (dz >= INSET) {
             return fx * sx;
         }
-        float sz = offset(mask, zSide, downScale);
+        float sz = relative(mask, zSide, downScale);
         int corner = xSide == WEST ? (zSide == NORTH ? NW : SW) : (zSide == NORTH ? NE : SE);
-        float tip = offset(mask, corner, downScale);
+        float tip = relative(mask, corner, downScale);
         return fx * sx + fz * sz + Math.max(0, fx + fz - 1) * (tip - sx - sz);
     }
 
     // Side clipping only accounts for terrain that fills a column continuously from the bottom.
-    static int surfaceLayers(BlockView view, BlockPos pos, BlockState state) {
-        if (state.isOf(Botanikos.MOWED_LAWN)) {
+    static int surfaceLayers(BlockGetter view, BlockPos pos, BlockState state) {
+        if (state.is(Botanikos.MOWED_LAWN)) {
             return FULL_HEIGHT;
         }
         if (state.isAir()) {
             return 0;
         }
-        if (state.contains(Properties.LAYERS)) {
-            return isFullWidthLayer(view, pos, state) ? state.get(Properties.LAYERS) : 0;
+        if (state.hasProperty(BlockStateProperties.LAYERS)) {
+            return isFullWidthLayer(view, pos, state) ? state.getValue(BlockStateProperties.LAYERS) : 0;
         }
-        if (state.contains(Properties.SLAB_TYPE)) {
-            return switch (state.get(Properties.SLAB_TYPE)) {
+        if (state.hasProperty(BlockStateProperties.SLAB_TYPE)) {
+            return switch (state.getValue(BlockStateProperties.SLAB_TYPE)) {
                 case BOTTOM -> FULL_HEIGHT / 2;
                 case TOP -> 0;
                 case DOUBLE -> FULL_HEIGHT;
             };
         }
-        return state.isIn(Tags.FULL_GROUND) || state.isFullCube(view, pos) ? FULL_HEIGHT : 0;
+        return state.is(Tags.FULL_GROUND) || state.isCollisionShapeFullBlock(view, pos) ? FULL_HEIGHT : 0;
     }
 
-    private static boolean coversSurface(BlockView view, BlockPos pos, BlockState state) {
+    private static boolean coversSurface(BlockGetter view, BlockPos pos, BlockState state) {
         // A thin layer such as snow can cover the turf even without collision.
-        return !state.isAir() && (state.isIn(Tags.FULL_GROUND)
-            || state.isSideSolidFullSquare(view, pos, Direction.DOWN)
+        return !state.isAir() && (state.is(Tags.FULL_GROUND)
+            || state.isFaceSturdy(view, pos, Direction.DOWN)
             || isFullWidthLayer(view, pos, state));
     }
 
-    static boolean isFullWidthLayer(BlockView view, BlockPos pos, BlockState state) {
+    static boolean isFullWidthLayer(BlockGetter view, BlockPos pos, BlockState state) {
         // Plant offset and vertical layer states can also carry LAYERS without filling the ground footprint.
-        return state.isOf(Botanikos.MOWED_LAWN_LAYER) || state.isOf(Blocks.SNOW)
-            || (state.contains(Properties.LAYERS)
+        return state.is(Botanikos.MOWED_LAWN_LAYER) || state.is(Blocks.SNOW)
+            || (state.hasProperty(BlockStateProperties.LAYERS)
             && !state.getCollisionShape(view, pos).isEmpty()
             && hasFullLowerFace(view, pos, state));
     }
 
-    static boolean hasFullLowerFace(BlockView view, BlockPos pos, BlockState state) {
-        return Block.isFaceFullSquare(state.getCullingShape(view, pos), Direction.DOWN);
+    static boolean hasFullLowerFace(BlockGetter view, BlockPos pos, BlockState state) {
+        return Block.isFaceFull(state.getOcclusionShape(), Direction.DOWN);
     }
 
     private static final class Tags {
-        private static final TagKey<Block> FULL_GROUND = TagKey.of(RegistryKeys.BLOCK, new Identifier("botanikos", "slope_full_ground"));
+        private static final TagKey<Block> FULL_GROUND = TagKey.create(Registries.BLOCK, Identifier.fromNamespaceAndPath("botanikos", "slope_full_ground"));
     }
 }

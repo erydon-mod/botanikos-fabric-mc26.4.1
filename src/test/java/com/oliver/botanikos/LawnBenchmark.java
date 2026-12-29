@@ -1,42 +1,34 @@
 package com.oliver.botanikos;
 
 import java.io.IOException;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Locale;
 import java.util.function.Supplier;
-import net.fabricmc.fabric.api.renderer.v1.RendererAccess;
-import net.fabricmc.fabric.api.renderer.v1.mesh.Mesh;
-import net.fabricmc.fabric.api.renderer.v1.mesh.QuadEmitter;
-import net.fabricmc.fabric.api.renderer.v1.render.RenderContext;
+import net.fabricmc.fabric.api.client.renderer.v1.Renderer;
+import net.fabricmc.fabric.api.client.renderer.v1.mesh.Mesh;
+import net.fabricmc.fabric.api.client.renderer.v1.mesh.QuadEmitter;
 import net.fabricmc.fabric.impl.client.indigo.renderer.IndigoRenderer;
-import net.fabricmc.fabric.impl.client.indigo.renderer.mesh.EncodingFormat;
-import net.fabricmc.fabric.impl.client.indigo.renderer.mesh.MutableQuadViewImpl;
-import net.minecraft.block.Block;
-import net.minecraft.block.BlockState;
-import net.minecraft.block.Blocks;
-import net.minecraft.block.entity.BlockEntity;
-import net.minecraft.client.render.model.ModelRotation;
-import net.minecraft.client.render.model.json.JsonUnbakedModel;
-import net.minecraft.client.resource.metadata.AnimationResourceMetadata;
-import net.minecraft.client.texture.NativeImage;
-import net.minecraft.client.texture.Sprite;
-import net.minecraft.client.texture.SpriteContents;
-import net.minecraft.client.texture.SpriteDimensions;
-import net.minecraft.fluid.FluidState;
-import net.minecraft.state.property.Properties;
-import net.minecraft.util.Identifier;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.Direction;
-import net.minecraft.util.math.random.Random;
-import net.minecraft.world.BlockRenderView;
-import net.minecraft.world.LightType;
-import net.minecraft.world.biome.ColorResolver;
-import net.minecraft.world.chunk.light.LightingProvider;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import com.mojang.blaze3d.platform.NativeImage;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.client.renderer.texture.SpriteContents;
+import net.minecraft.client.resources.metadata.animation.FrameSize;
+import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.resources.Identifier;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.util.RandomSource;
+import net.minecraft.client.renderer.block.BlockAndTintGetter;
+import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.ColorResolver;
+import net.minecraft.world.level.lighting.LevelLightEngine;
 
 /** Opt-in CPU comparison. Bake the actual block models, then count their output without drawing it. */
-public final class LawnBenchmark implements BlockRenderView {
+public final class LawnBenchmark implements BlockAndTintGetter {
     private static final int WIDTH = 12; // two repeats of the artwork in each direction
     private static final int AREA = WIDTH * WIDTH;
     private static final int FULL = 9; // distinguish Lawn from an eight-layer Lawn Layer
@@ -47,26 +39,23 @@ public final class LawnBenchmark implements BlockRenderView {
     private final BlockPos[] positions = new BlockPos[AREA];
     private final int[] culling = new int[AREA];
     private final Counter counter = new Counter();
-    private final Random random = Random.create(42);
-    private final Supplier<Random> randoms = () -> random;
+    private final RandomSource getRandom = RandomSource.create(42);
+    private final Supplier<RandomSource> randoms = () -> getRandom;
     private final String name;
     private int reads;
 
     public static void main(String[] args) throws IOException {
-        RendererAccess.INSTANCE.registerRenderer(IndigoRenderer.INSTANCE);
-        var id = new Identifier("botanikos", "benchmark");
-        try (var contents = new SpriteContents(id, new SpriteDimensions(64, 64),
-                new NativeImage(64, 64, false), AnimationResourceMetadata.EMPTY)) {
-            Sprite sprite = new Sprite(id, contents, 1024, 1024, 512, 512) {};
+        var id = Identifier.fromNamespaceAndPath("botanikos", "benchmark");
+        try (var contents = new SpriteContents(id, new FrameSize(64, 64),
+                new NativeImage(64, 64, false))) {
+            TextureAtlasSprite sprite = new TextureAtlasSprite(id, contents, 1024, 1024, 512, 512, 0) {};
             var models = new LawnSurfaceModel[FACING.length][FULL + 1];
             for (int turn = 0; turn < FACING.length; turn++) {
                 Mesh[] meshes = LawnFronds.bake(IndigoRenderer.INSTANCE, sprite, FACING[turn]);
                 for (int h = 1; h <= FULL; h++) {
-                    String path = "/assets/botanikos/models/block/mowed_lawn" + (h == FULL ? "" : "_layer_" + h) + ".json";
-                    try (var reader = new InputStreamReader(LawnBenchmark.class.getResourceAsStream(path), StandardCharsets.UTF_8)) {
-                        var baked = JsonUnbakedModel.deserialize(reader).bake(null, key -> sprite, ModelRotation.get(0, turn * 90), id);
-                        models[turn][h] = new LawnSurfaceModel(baked, FACING[turn], sprite, m -> m, meshes, Math.min(8, h) / 8f);
-                    }
+                    float height = Math.min(8, h) / 8f;
+                    var baked = block(sprite, height);
+                    models[turn][h] = new LawnSurfaceModel(baked, FACING[turn], sprite, meshes, height);
                 }
             }
             var scenes = new LawnBenchmark[] {
@@ -105,15 +94,15 @@ public final class LawnBenchmark implements BlockRenderView {
             int x = i % WIDTH, z = i / WIDTH;
             int turn = z / 3;
             int h = ((x / width + (corners ? z / width : 0)) & 1) == 0 ? high : low;
-            BlockState state = h == FULL ? Botanikos.MOWED_LAWN.getDefaultState()
-                : Botanikos.MOWED_LAWN_LAYER.getDefaultState().with(Properties.LAYERS, h);
-            terrain[i] = state.with(Properties.HORIZONTAL_FACING, FACING[turn]);
+            BlockState state = h == FULL ? Botanikos.MOWED_LAWN.defaultBlockState()
+                : Botanikos.MOWED_LAWN_LAYER.defaultBlockState().setValue(BlockStateProperties.LAYERS, h);
+            terrain[i] = state.setValue(BlockStateProperties.HORIZONTAL_FACING, FACING[turn]);
             positions[i] = new BlockPos(x, 0, z);
             models[i] = library[turn][h];
         }
         for (int i = 0; i < AREA; i++) {
             for (Direction side : Direction.values()) {
-                if (!Block.shouldDrawSide(terrain[i], this, positions[i], side, positions[i].offset(side))) {
+                if (!Block.shouldRenderFace(terrain[i], getBlockState(positions[i].relative(side)), side)) {
                     culling[i] |= 1 << side.ordinal();
                 }
             }
@@ -126,7 +115,7 @@ public final class LawnBenchmark implements BlockRenderView {
         for (int pass = 0; pass < PASSES; pass++) {
             for (int i = 0; i < AREA; i++) {
                 counter.hidden = culling[i];
-                models[i].emitBlockQuads(this, terrain[i], positions[i], randoms, counter);
+                models[i].emitQuads(counter.emitter, this, positions[i], terrain[i], getRandom, counter::isFaceCulled);
             }
         }
         return (System.nanoTime() - start) / (double) (AREA * PASSES);
@@ -135,49 +124,49 @@ public final class LawnBenchmark implements BlockRenderView {
     @Override
     public BlockState getBlockState(BlockPos pos) {
         reads++;
-        if (pos.getY() < 0) return Blocks.DIRT.getDefaultState();
-        if (pos.getY() > 0) return Blocks.AIR.getDefaultState();
+        if (pos.getY() < 0) return Blocks.DIRT.defaultBlockState();
+        if (pos.getY() > 0) return Blocks.AIR.defaultBlockState();
         return terrain[Math.floorMod(pos.getZ(), WIDTH) * WIDTH + Math.floorMod(pos.getX(), WIDTH)];
     }
 
     public int getHeight() { return 384; }
-    public int getBottomY() { return -64; }
-    public float getBrightness(Direction side, boolean shaded) { return 1; }
-    public int getLightLevel(LightType type, BlockPos pos) { return type == LightType.SKY ? 15 : 0; }
+    public int getMinY() { return -64; }
+    public net.minecraft.world.level.CardinalLighting cardinalLighting() { return net.minecraft.world.level.CardinalLighting.DEFAULT; }
+    public int getBrightness(LightLayer type, BlockPos pos) { return type == LightLayer.SKY ? 15 : 0; }
     public FluidState getFluidState(BlockPos pos) { return getBlockState(pos).getFluidState(); }
     public BlockEntity getBlockEntity(BlockPos pos) { return null; }
-    public int getColor(BlockPos pos, ColorResolver resolver) { throw new UnsupportedOperationException(); }
-    public LightingProvider getLightingProvider() { throw new UnsupportedOperationException(); }
+    public int getBlockTint(BlockPos pos, ColorResolver resolver) { throw new UnsupportedOperationException(); }
+    public LevelLightEngine getLightEngine() { throw new UnsupportedOperationException(); }
 
-    // Indigo copies baked meshes straight into its own emitter type.
-    @SuppressWarnings("removal")
-    private static final class Counter extends MutableQuadViewImpl implements RenderContext {
+    // Use a fixed synthetic turf box. Authored fallback blades are replaced by the same frond meshes as in game.
+    private static net.minecraft.client.renderer.block.dispatch.BlockStateModel block(TextureAtlasSprite sprite, float height) {
+        var parts = new net.minecraft.client.resources.model.geometry.QuadCollection.Builder();
+        var material = new net.minecraft.client.resources.model.sprite.Material.Baked(sprite, false);
+        var emitter = Renderer.get().quadEmitter(quad -> {
+            var baked = quad.toBakedQuad(sprite);
+            if (quad.cullFace() == null) parts.addUnculledFace(baked);
+            else parts.addCulledFace(quad.cullFace(), baked);
+        });
+        for (Direction side : Direction.values()) {
+            float top = side.getAxis().isHorizontal() ? height : 1;
+            emitter.square(side, 0, 0, 1, top, side == Direction.UP ? 1 - height : 0)
+                .tintIndex(side == Direction.UP ? 1 : -1)
+                .materialBake(material, QuadEmitter.BAKE_LOCK_UV).emit();
+        }
+        return new net.minecraft.client.renderer.block.dispatch.SingleVariant(
+            new net.minecraft.client.resources.model.SimpleModelWrapper(parts.build(), true, material));
+    }
+
+    private static final class Counter {
         private int hidden, quads, fronds, checksum;
-        private QuadTransform transform;
-
-        Counter() {
-            data = new int[EncodingFormat.TOTAL_STRIDE];
-            clear();
-        }
-
-        @Override
-        public void emitDirectly() {
-            if (transform != null && !transform.transform(this)) return;
-            if (isFaceCulled(cullFace())) return;
+        final QuadEmitter emitter = Renderer.get().quadEmitter(quad -> {
+            if (isFaceCulled(quad.cullFace())) return;
             quads++;
-            if (colorIndex() == 2) fronds++;
-            checksum = checksum * 31 + Float.floatToIntBits(y(0)) + Float.floatToIntBits(x(2))
-                + Float.floatToIntBits(z(3)) + lightmap(0) + Float.floatToIntBits(u(1)) + Float.floatToIntBits(normalY(0));
-        }
+            if (quad.tintIndex() == 2) fronds++;
+            checksum = checksum * 31 + Float.floatToIntBits(quad.y(0)) + Float.floatToIntBits(quad.x(2))
+                + Float.floatToIntBits(quad.z(3)) + quad.lightmap(0) + Float.floatToIntBits(quad.u(1));
+        });
 
-        public QuadEmitter getEmitter() { clear(); return this; }
-        public boolean isFaceCulled(Direction side) { return side != null && (hidden & (1 << side.ordinal())) != 0; }
-        public boolean hasTransform() { return transform != null; }
-        public void pushTransform(QuadTransform next) {
-            if (hasTransform()) throw new IllegalStateException("Unexpected nested model transform");
-            transform = next;
-        }
-        public void popTransform() { transform = null; }
-        public BakedModelConsumer bakedModelConsumer() { throw new UnsupportedOperationException(); }
+        boolean isFaceCulled(Direction side) { return side != null && (hidden & (1 << side.ordinal())) != 0; }
     }
 }
