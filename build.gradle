@@ -114,7 +114,14 @@ def generateTopiaryModels = tasks.register('generateTopiaryModels') {
         }
         def writePlant = { String id, String blockModel, Map variants ->
             writeModel("blockstates/${id}", [variants: variants])
-            writeModel("models/item/${id}", [parent: blockModel, gui_light: 'front'])
+            // The baked foliage fits a single cell for every size. Frame the crown
+            // and stem together. This also covers the old multipart ball items.
+            boolean cone = id.startsWith('topiary_cone_')
+            boolean ball = id.startsWith('topiary_ball_')
+            def scale = cone ? 0.91 : ball && !id.endsWith('_medium') && !id.endsWith('_large') ? 0.85 : 0.875
+            def lift = cone ? 1.0 : ball ? 0.25 : 0.65
+            writeModel("models/item/${id}", [parent: blockModel, gui_light: 'front',
+                display: [gui: [rotation: [30, 225, 0], translation: [0, lift, 0], scale: [scale] * 3]]])
         }
         for (String form : ['ball', 'beehive', 'cone']) {
             for (String species : ['buxus', 'yew']) {
@@ -222,7 +229,7 @@ tasks.register('verifyTopiaryMigration', JavaExec) {
     }
     doLast {
         def cases = new groovy.xml.XmlSlurper().parse(report.get().asFile).depthFirst().findAll { it.name() == 'testcase' }
-        def expected = ['migrate_across_chunks', 'ornamental_grasses', 'select_wisteria_root', 'slope_hedge']
+        def expected = ['migrate_across_chunks', 'ornamental_grasses', 'plant_layers', 'select_wisteria_root', 'slope_hedge']
             .collect { 'botanikos_gametest:topiary_migration_game_test_' + it }
         // Vanilla also registers its own sentinel in the server suite.
         expected.add('minecraft:always_pass')

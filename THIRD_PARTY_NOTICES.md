@@ -13,3 +13,5 @@ The Gradle 8.7 wrapper scripts and wrapper JAR retain the [Apache License 2.0 an
 ## Optional integrations
 
 Botanikos includes compatibility code for Axiom, Iris and Mod Menu. Players supply these mods and their shader packs separately. The Botanikos JAR contains no Axiom, LuaJ, Iris, Mod Menu or Complementary distribution.
+
+The options UI includes the unmodified Cinzel Regular font, copyright 2020 The Cinzel Project Authors and copyright 2012 Natanael Gama. The [full SIL Open Font License and attribution](src/main/resources/META-INF/licenses/Cinzel-OFL-1.1.txt) accompany the font in this mod.

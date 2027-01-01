@@ -1,5 +1,14 @@
 package com.oliver.botanikos;
 
+import com.oliver.botanikos.options.OptionPolicy;
+
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.Level;
 import java.util.List;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
@@ -32,6 +41,21 @@ public class MowedLawnBlock extends HorizontalDirectionalBlock implements Garden
     @Override
     public BlockState getStateForPlacement(BlockPlaceContext context) {
         return defaultBlockState().setValue(FACING, context.getHorizontalDirection());
+    }
+
+    @Override
+    public InteractionResult useItemOn(ItemStack heldStack, BlockState state, Level world, BlockPos pos, Player player, InteractionHand hand,
+                              BlockHitResult hit) {
+        if (hand != InteractionHand.MAIN_HAND || player.isSpectator()
+                || !OptionPolicy.primary(state, heldStack, player.getOffhandItem(), player.isSecondaryUseActive())) {
+            return InteractionResult.TRY_WITH_EMPTY_HAND;
+        }
+        if (world instanceof net.minecraft.server.level.ServerLevel server && player.mayInteract(server, pos)) {
+            var facing = state.getValue(FACING);
+            world.setBlock(pos, state.setValue(FACING, player.isSecondaryUseActive()
+                ? facing.getCounterClockWise() : facing.getClockWise()), Block.UPDATE_ALL);
+        }
+        return InteractionResult.SUCCESS;
     }
 
     public void addGardenTips(List<Component> tooltip) {

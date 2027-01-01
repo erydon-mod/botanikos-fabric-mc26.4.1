@@ -1,5 +1,7 @@
 package com.oliver.botanikos;
 
+import com.oliver.botanikos.options.OptionPolicy;
+
 import com.google.common.cache.CacheBuilder;
 import java.util.List;
 import java.util.Map;
@@ -23,8 +25,8 @@ import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
 
-final class WisteriaBlock extends Block implements GardenTips {
-    enum Growth implements StringRepresentable {
+public final class WisteriaBlock extends Block implements GardenTips {
+    public enum Growth implements StringRepresentable {
         AUTO("auto"), STEM("stem"), CANOPY("canopy");
 
         private final String name;
@@ -40,7 +42,7 @@ final class WisteriaBlock extends Block implements GardenTips {
     }
 
     // Keep distinct model IDs in the blockstate JSON so a training change invalidates the chunk mesh.
-    static final EnumProperty<Growth> GROWTH = EnumProperty.create("growth", Growth.class);
+    public static final EnumProperty<Growth> GROWTH = EnumProperty.create("growth", Growth.class);
     private static final Direction[] UPDATE_SHAPE_ORDER = {
         Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST, Direction.UP, Direction.DOWN
     };
@@ -203,11 +205,12 @@ final class WisteriaBlock extends Block implements GardenTips {
     @Override
     public InteractionResult useItemOn(ItemStack heldStack, BlockState state, Level world, BlockPos pos, Player player, InteractionHand hand,
                               BlockHitResult hit) {
-        if (hand != InteractionHand.MAIN_HAND || !heldStack.isEmpty() || player.isShiftKeyDown()) {
+        if (hand != InteractionHand.MAIN_HAND || player.isSpectator()
+                || !OptionPolicy.primary(state, heldStack, player.getOffhandItem(), player.isSecondaryUseActive())) {
             return InteractionResult.TRY_WITH_EMPTY_HAND;
         }
         if (world instanceof net.minecraft.server.level.ServerLevel server && player.mayInteract(server, pos)) {
-            BlockState next = state.cycle(GROWTH);
+            BlockState next = player.isSecondaryUseActive() ? state.cycle(GROWTH).cycle(GROWTH) : state.cycle(GROWTH);
             world.setBlock(pos, next, Block.UPDATE_ALL);
             player.sendOverlayMessage(Component.translatable("message.botanikos.wisteria." + next.getValue(GROWTH).getSerializedName()));
         }

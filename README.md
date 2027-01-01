@@ -6,11 +6,22 @@ Botanikos adds lavender, ornamental grasses, climbing wisteria, boxwood and yew 
 
 If you use Mod Menu, select **ERYDON Botanikos** and open its configuration screen. The Botanikos plaque appears above links to this guide and the issue tracker. Earlier builds use **Botanikos** in both Mod Menu and Creative.
 
+The inventory and supported Axiom item palette show the full yew hedge beside low box edging.
+Topiary uses the same viewing angle across shapes.
+
+### Plant and lawn controls
+
+- **Right-click** with an empty hand or a different item to resize a plant, train wisteria or turn a lawn. **Shift + right-click** with an empty hand steps back. Hold Shift with a block to place it.
+- In Creative, point at the plant or lawn and press **J** to open **Block options**. Choose a value to preview it. **Reset** previews the defaults, **Apply** saves the changes and **Cancel** leaves the world untouched.
+- Use **J → Layers** on lavender, ornamental grasses, topiary and hedges to set the planting level. **8/8** sits at the base of the block, **4/8** lowers the plant by half a block and **1/8** lowers it by seven eighths. The soil stays in place. Stacked crowns and hedge pieces move together. You can still resize the top crown separately.
+- Planting follows the ground by default. Updating the supporting block makes grasses, lavender and hedges follow it again. On a **Lawn Layer**, **Layers** changes the thickness of the turf. Wisteria roots follow the ground automatically.
+- With a Debug Stick, left-click to select a setting and right-click to change it. Hold Shift to reverse. Hedge connections remain automatic.
+
 ### Lavender
 
 ![White and Lilac Lavender at 1, 1½ and 2 blocks, rendered from the mod's models](docs/lavender.png)
 
-Plant **White Lavender** (`botanikos:lavender_white`) or **Lilac Lavender** (`botanikos:lavender_lilac`). Both start at **1½ blocks** tall. Right-click with the same colour to cycle through **2**, **1** and **1½** blocks.
+Plant **White Lavender** (`botanikos:lavender_white`) or **Lilac Lavender** (`botanikos:lavender_lilac`). Both start at **1½ blocks** tall. Right-click to cycle through **2**, **1** and **1½** blocks.
 
 Each size has six shapes chosen by planting position. Larger plants spread wider and have more silver-green leaves and flower spikes, all at 64 pixels per block. The three intersecting planes along each spike keep the flowers visible from the side.
 
@@ -27,7 +38,7 @@ Like the ornamental grasses, lavender sits on layered ground and lets you walk t
 | Pink Miscanthus | Branching pink fans | `botanikos:pink_miscanthus` |
 | Feather Reed Grass | Narrow golden spikes | `botanikos:feather_reed_grass` |
 
-Each grass starts at **2½ blocks** tall. Right-click it with the same item to cycle through **3½**, **1½** and **2½** blocks. Each size uses 64 pixels per block. Larger clumps spread wider and have more blades and flower heads. Three planes meet along each plume to keep it full from the side.
+Each grass starts at **2½ blocks** tall. Right-click it to cycle through **3½**, **1½** and **2½** blocks. Each size uses 64 pixels per block. Larger clumps spread wider and have more blades and flower heads. Three planes meet along each plume to keep it full from the side.
 
 Each plant uses one block at the root, fits layered ground and lets you walk through it. Aim at the body or the central plumes to select it. The outermost tips leave room to work on the next block.
 
@@ -69,7 +80,7 @@ Choose a **Ball**, **Beehive** or **Cone** in either **Buxus (Boxwood)** or **Ye
 
 Buxus has small, rounded leaves in opposite pairs. Yew has sprays of flat needles. Medium and large crowns have three closely spaced layers of leaves with darker foliage behind them.
 
-Right-click with the matching shape and species to cycle through heights of one, two and three blocks. You can also change `size` or `layers` with a Debug Stick. Plants centre on their planting block and sit flush on layered terrain. The crown can overlap hedges, walls and other crowns. You can walk through the plant and point at the crown or stem to select it.
+Right-click to cycle through heights of one, two and three blocks. You can also resize topiary, lavender and ornamental grasses while holding the matching item. The size of a topiary supporting another crown stays fixed. Plants centre on their planting block and sit flush on layered terrain. The crown can overlap hedges, walls and other crowns. You can walk through the plant and point at the crown or stem to select it.
 
 Sneak and use a matching topiary item on top of a crown to stack another plant. A different shape or species can be placed on top with a regular right-click. The upper stem extends one eighth of a block into the lower crown. Choose the size of each lower plant before stacking so the trunks stay joined.
 
@@ -87,7 +98,7 @@ Existing medium and large balls move to the matching size state when their chunk
 
 **Lawn** and **Lawn Layer** use the biome’s grass colour and have short, raised blades that lean in the direction you place them at three different angles. The surface and the scattered blade layout repeat together across six by six blocks, at 64×64 pixels per block.
 
-Place adjacent rows in opposite directions to make alternating mowing strips. The block uses the same biome tint in every direction, so the visual contrast depends on the blade geometry and lighting. **Lawn Layer** starts at one eighth of a block. Place more layers on top to increase the height up to a full block while keeping the original direction. Layers can also be waterlogged.
+Right-click a lawn to turn its blades by a quarter turn. Place adjacent rows in opposite directions to make alternating mowing strips. The block uses the same biome tint in every direction, so the visual contrast depends on the blade geometry and lighting. **Lawn Layer** starts at one eighth of a block. Place more layers on top to increase the height up to a full block while keeping the original direction. Layers can also be waterlogged.
 
 The upper lawn slopes down by one eighth over the outer five sixteenths of a block (about 22°). When two lawns differ by at least two eighths, the lower lawn slopes up to meet it. A two-layer step becomes one continuous slope. Larger drops keep a short vertical face between the two bevels.
 
@@ -127,7 +138,7 @@ Run `gradlew.bat verifyOrnamentalGrasses` to check all 72 grass layouts and 36 l
 
 Run `gradlew.bat verifyAmbientSounds` to check every registered Botanikos block against its sound group, including older topiary blocks. This check runs without AmbientSounds installed.
 
-Run `gradlew.bat check verifyTopiaryMigration` for the same checks as GitHub. The server tests use a disposable Fabric GameTest world. They cover planting and resizing lavender and grasses, hedges following changes to the ground, selection over low layers, and medium and large topiary surviving conversion and reloading across a chunk boundary. The report is in `build/test-results/topiary-migration/result.xml`.
+Run `gradlew.bat check verifyTopiaryMigration` for the same checks as GitHub. The server tests cover planting levels, protected stacks and stale edits. They use a disposable Fabric GameTest world. They cover planting and resizing lavender and grasses, hedges following changes to the ground, selection over low layers, and medium and large topiary surviving conversion and reloading across a chunk boundary. The report is in `build/test-results/topiary-migration/result.xml`.
 
 If a sync service locks the build folder, set `-PbotanikosBuildDir=<local output directory>` to keep generated files outside the synced repository.
 

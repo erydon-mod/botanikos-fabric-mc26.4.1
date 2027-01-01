@@ -4,6 +4,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.StringJoiner;
 import java.util.regex.Pattern;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.slf4j.LoggerFactory;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.resources.Identifier;
@@ -15,6 +17,8 @@ public final class ComplementaryFoliageLighting {
     private static final Identifier BUXUS_CROWN = sprite("topiary_buxus");
     private static final Identifier YEW_CROWN = sprite("topiary_yew");
     public static final List<Identifier> SPRITES = foliageSprites();
+    private static final AtomicBoolean REPORTED_STAGE = new AtomicBoolean();
+    private static final AtomicBoolean REPORTED_COLLISION = new AtomicBoolean();
     private static final String VERTEX_VARYING = "flat out vec2 midCoord;";
     private static final String FRAGMENT_VARYING = "flat in vec2 midCoord;";
     private static final String VERTEX_MIDPOINT = "midCoord = (gl_TextureMatrix[0] * mc_midTexCoord).st;";
@@ -61,8 +65,21 @@ public final class ComplementaryFoliageLighting {
     }
 
     public static Sources adaptProgram(String name, String vertex, String fragment) {
+        return adaptProgram(name, vertex, null, null, null, fragment);
+    }
+
+    public static Sources adaptProgram(String name, String vertex, String geometry, String tessControl,
+                                       String tessEval, String fragment) {
         // Older packs use terrain for both passes. Iris prefers the separate cutout program when present.
         if (!ENABLED || !("gbuffers_terrain".equals(name) || "gbuffers_terrain_cutout".equals(name))) {
+            return null;
+        }
+        // A new flat varying must reach the fragment shader. No intermediate stage forwards it.
+        if (geometry != null || tessControl != null || tessEval != null) {
+            if (REPORTED_STAGE.compareAndSet(false, true)) {
+                LoggerFactory.getLogger("Botanikos").info(
+                    "Keeping native foliage lighting for {} with geometry or tessellation stages", name);
+            }
             return null;
         }
         return adapt(vertex, fragment);
@@ -74,6 +91,13 @@ public final class ComplementaryFoliageLighting {
             || vertex.contains("botanikosFoliage") || fragment.contains("botanikosFoliage")
             || !fragment.contains("int subsurfaceMode = 0;") || !fragment.contains("subsurfaceMode = 2;")
             || !LIGHTING_CALL.matcher(fragment).find()) {
+            return null;
+        }
+        if (vertex.contains("botanikosInsideSprite")) {
+            if (REPORTED_COLLISION.compareAndSet(false, true)) {
+                LoggerFactory.getLogger("Botanikos").warn(
+                    "Keeping native foliage lighting because botanikosInsideSprite is already defined");
+            }
             return null;
         }
 

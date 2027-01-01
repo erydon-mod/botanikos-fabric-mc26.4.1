@@ -68,6 +68,12 @@ public final class TopiaryMigrationGameTest {
     }
 
     @GameTest
+    public void plantLayers(GameTestHelper test) {
+        com.oliver.botanikos.options.PlantLayerChecks.run(test, Botanikos.BOX_EDGING, Botanikos.YEW_HEDGE, Botanikos.MOWED_LAWN_LAYER);
+        test.succeed();
+    }
+
+    @GameTest
     public void slopeHedge(GameTestHelper test) {
         var world = test.getLevel();
         BlockPos low = test.absolutePos(new BlockPos(1, 2, 2));
@@ -185,11 +191,17 @@ public final class TopiaryMigrationGameTest {
                 default -> OrnamentalGrass.REED;
             };
             player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Botanikos.grass(other)));
-            test.assertFalse(planted.useItemOn(player.getMainHandItem(), world, player, InteractionHand.MAIN_HAND, hit).consumesAction(), other + " resized " + species);
+            player.setShiftKeyDown(true);
+            test.assertFalse(planted.useItemOn(player.getMainHandItem(), world, player, InteractionHand.MAIN_HAND, hit).consumesAction(), "Blocked separate placement");
+            test.assertTrue(world.getBlockState(anchor) == planted, "Sneaking changed the original planting");
+            player.setShiftKeyDown(false);
+            test.assertTrue(planted.useItemOn(player.getMainHandItem(), world, player, InteractionHand.MAIN_HAND, hit).consumesAction()
+                && world.getBlockState(anchor) == planted.setValue(OrnamentalGrassBlock.SIZE, 3),
+                "Non-matching primary action lost the planting level for " + species);
 
             world.setBlock(anchor.below(), Botanikos.MOWED_LAWN.defaultBlockState(), Block.UPDATE_ALL);
             player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(grass));
-            for (int next : new int[] {3, 1, 2}) {
+            for (int next : new int[] {1, 2, 3}) {
                 var current = world.getBlockState(anchor);
                 test.assertTrue(current.getValue(BlockStateProperties.LAYERS) == 8, species + " did not follow raised ground");
                 var centre = Vec3.atCenterOf(anchor);

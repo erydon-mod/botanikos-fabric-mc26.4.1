@@ -1,5 +1,7 @@
 package com.oliver.botanikos;
 
+import com.oliver.botanikos.options.OptionPolicy;
+
 import java.util.List;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
@@ -72,15 +74,17 @@ public final class OrnamentalGrassBlock extends Block implements GardenTips {
     @Override
     public InteractionResult useItemOn(ItemStack heldStack, BlockState state, Level world, BlockPos pos, Player player, InteractionHand hand,
                               BlockHitResult hit) {
-        if (!heldStack.is(asItem())) {
+        if (hand != InteractionHand.MAIN_HAND || player.isSpectator()
+                || !(heldStack.is(asItem()) ? !player.isSecondaryUseActive()
+                        : OptionPolicy.primary(state, heldStack, player.getOffhandItem(), player.isSecondaryUseActive()))) {
             return InteractionResult.TRY_WITH_EMPTY_HAND;
         }
         if (world instanceof net.minecraft.server.level.ServerLevel server && player.mayInteract(server, pos)) {
-            int next = state.getValue(SIZE) % 3 + 1;
-            float room = (world.getMaxY() + 1) - pos.getY() - verticalOffset(state);
-            if (grass.height(next) > room) next = 1;
-            if (grass.height(next) <= room) {
-                world.setBlock(pos, state.setValue(SIZE, next), Block.UPDATE_ALL);
+            var choices = OptionPolicy.choices(world, pos, state, SIZE);
+            if (!choices.isEmpty()) {
+                int step = player.isSecondaryUseActive() ? -1 : 1;
+                int next = Math.floorMod(choices.indexOf(state) + step, choices.size());
+                world.setBlock(pos, choices.get(next), Block.UPDATE_ALL);
             }
         }
         return InteractionResult.SUCCESS;

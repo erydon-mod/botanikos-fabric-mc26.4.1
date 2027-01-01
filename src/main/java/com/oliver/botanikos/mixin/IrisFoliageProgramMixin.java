@@ -15,12 +15,16 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class IrisFoliageProgramMixin {
     @Shadow @Final private String name;
     @Shadow @Final @Mutable private String vertexSource;
+    @Shadow @Final private String geometrySource;
+    @Shadow @Final private String tessControlSource;
+    @Shadow @Final private String tessEvalSource;
     @Shadow @Final @Mutable private String fragmentSource;
 
     @Inject(method = "<init>(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lnet/irisshaders/iris/shaderpack/programs/ProgramSet;Lnet/irisshaders/iris/shaderpack/properties/ShaderProperties;Lnet/irisshaders/iris/gl/blending/BlendModeOverride;)V",
         at = @At("RETURN"), require = 0, remap = false)
     private void botanikos$applyFoliageLighting(CallbackInfo ci) {
-        var sources = ComplementaryFoliageLighting.adaptProgram(name, vertexSource, fragmentSource);
+        var sources = ComplementaryFoliageLighting.adaptProgram(name, vertexSource, geometrySource,
+            tessControlSource, tessEvalSource, fragmentSource);
         if (sources != null) {
             vertexSource = sources.vertex();
             fragmentSource = sources.fragment();

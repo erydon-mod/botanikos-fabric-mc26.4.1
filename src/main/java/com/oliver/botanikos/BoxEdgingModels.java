@@ -297,7 +297,7 @@ final class BoxEdgingModels {
         Mesh inventory() {
             var builder = renderer.mutableMesh();
             var emitter = builder.emitter();
-            for (var face : BoxEdgingMesh.build(0, false, false, 0, -1, -1, 0, 8, 0, 0, 0, style.species)) {
+            for (var face : BoxEdgingMesh.build(0, false, style.species == TopiaryMesh.Species.YEW, 0, -1, -1, 0, 8, 0, 0, 0, style.species)) {
                 var sprite = face.sprig() ? sprigs : leaves;
                 meshFace(emitter, sprite, face.normal(), -1, face.a(), face.b(), face.c(), face.d());
                 if (face.doubleSided()) {

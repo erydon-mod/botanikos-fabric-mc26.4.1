@@ -4,6 +4,7 @@
   "package": "com.oliver.botanikos.mixin",
   "compatibilityLevel": "JAVA_25",
   "mixins": [
+    "GardenDebugStickMixin",
     "TopiaryBlockViewMixin",
     "TopiaryRaycastContextMixin",
     "TopiaryBreakReachMixin",

@@ -37,6 +37,18 @@ public final class FoliageLightingTest {
         verify("gbuffers_terrain_cutout", CURRENT);
         verifyCrownShadows("gbuffers_terrain", LEGACY);
         verifyCrownShadows("gbuffers_terrain_cutout", CURRENT);
+        for (String program : new String[]{"gbuffers_terrain", "gbuffers_terrain_cutout"}) {
+            String candidate = FRAGMENT + LEGACY;
+            check(adaptProgram(program, VERTEX, "geometry", null, null, candidate) == null, "Geometry stage");
+            check(adaptProgram(program, VERTEX, null, "control", null, candidate) == null, "Tessellation control");
+            check(adaptProgram(program, VERTEX, null, null, "eval", candidate) == null, "Tessellation evaluation");
+            check(adaptProgram(program, VERTEX + "#define botanikosInsideSprite 0\n", candidate) == null,
+                "Helper collision");
+            // A related pack passes an extra material mask. It needs independent validation.
+            check(adaptProgram(program, VERTEX,
+                candidate.replace("smoothnessG,", "smoothnessG, materialMask,")) == null, "Foreign lighting call");
+            check(adaptProgram(program, VERTEX, null, null, null, candidate) != null, "Reload after rejection");
+        }
 
         String name = "gbuffers_terrain_cutout";
         String fragment = FRAGMENT + CURRENT;

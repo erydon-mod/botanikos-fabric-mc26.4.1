@@ -86,9 +86,9 @@ final class BoxEdgingBlock extends Block implements GardenTips {
         return state.setValue(CONNECTIONS.get(direction), connects && state.getValue(LAYERS).equals(neighborState.getValue(LAYERS)));
     }
 
-    private BlockState updateConnections(BlockState state, BlockGetter world, BlockPos pos) {
+    BlockState updateConnections(BlockState state, BlockGetter world, BlockPos pos) {
         for (Direction side : Direction.Plane.HORIZONTAL) {
-            BlockState neighbor = world.getBlockState(pos.relative(side));
+            BlockState neighbor = PlantingSurface.outlineNeighbor(world, pos.relative(side));
             state = state.setValue(CONNECTIONS.get(side), neighbor.is(this) && state.getValue(LAYERS).equals(neighbor.getValue(LAYERS)));
         }
         return state;
